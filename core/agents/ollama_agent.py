@@ -73,6 +73,7 @@ class FlatPerson(BaseModel):
 class FlatProperty(BaseModel):
     endereco_completo: str = Field(default="", description="Endereço completo do imóvel com número e complementos")
     inscricao_municipal: str = Field(default="", description="Inscrição municipal / IPTU ou vazio")
+    codigo_logradouro: str = Field(default="", description="CL / Código do Logradouro na prefeitura (não confundir com matrícula RGI) ou vazio")
     matricula_imovel: str = Field(default="", description="Número da matrícula do imóvel no RGI ou vazio")
     cep: str = Field(default="", description="CEP no formato XXXXX-XXX ou vazio")
 
@@ -274,6 +275,7 @@ def _flat_to_property(fp: FlatProperty) -> PropertyInfo:
     return PropertyInfo(
         endereco_completo=_clean_opt(fp.endereco_completo),
         inscricao_municipal=_clean_opt(fp.inscricao_municipal),
+        codigo_logradouro=_clean_opt(fp.codigo_logradouro),
         matricula_imovel=_clean_opt(fp.matricula_imovel),
         cep=_clean_opt(fp.cep),
     )
@@ -810,6 +812,7 @@ class OllamaLLMAgent:
         return PropertyInfo(
             endereco_completo=base.endereco_completo or incoming.endereco_completo,
             inscricao_municipal=base.inscricao_municipal or incoming.inscricao_municipal,
+            codigo_logradouro=base.codigo_logradouro or incoming.codigo_logradouro,
             matricula_imovel=base.matricula_imovel or incoming.matricula_imovel,
             cep=base.cep or incoming.cep,
         )
@@ -819,6 +822,7 @@ class OllamaLLMAgent:
         return PropertyInfo(
             endereco_completo=prop.endereco_completo or ev.endereco_imovel,
             inscricao_municipal=prop.inscricao_municipal or ev.inscricao_municipal,
+            codigo_logradouro=prop.codigo_logradouro or ev.codigo_logradouro,
             matricula_imovel=prop.matricula_imovel or ev.matricula_imovel,
             cep=prop.cep or ev.cep_imovel,
         )

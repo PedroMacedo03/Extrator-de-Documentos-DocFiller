@@ -205,7 +205,10 @@ class HybridOCR:
         return self._ocr_pil_image(img)
 
     def _ocr_pil_image(self, img: Image.Image) -> Tuple[str, float]:
-        """Executa RapidOCR (ou fallback Tesseract) sobre uma imagem PIL."""
+        """
+        Executa pré-processamento visual (auto-crop, deskew fino, clareamento/realce de tinta)
+        e roda RapidOCR (com 2ª passagem binarizada adaptativa se confiança < 0.78).
+        """
         rgb_img = img.convert("RGB")
         engine, _ = get_rapidocr_engine()
 
@@ -217,7 +220,30 @@ class HybridOCR:
             else:
                 img_bgr = img_np[:, :, ::-1].copy()
 
-            text, conf = self._run_rapidocr_with_orientation_check(engine, img_bgr)
+            # 1. Pré-processamento visual adaptativo em CPU (endireitando e clareando)
+            try:
+                from core.image_preprocessor import (
+                    binarize_adaptive_for_ocr,
+                    preprocess_document_image,
+                )
+                pre = preprocess_document_image(img_bgr)
+                work_bgr = pre.image_bgr
+            except Exception:
+                binarize_adaptive_for_ocr = None
+                work_bgr = img_bgr
+
+            text, conf = self._run_rapidocr_with_orientation_check(engine, work_bgr)
+
+            # 2. 2ª passagem com binarização adaptativa para documentos antigos / caneta fraca
+            if binarize_adaptive_for_ocr is not None and cv2 is not None and (not text.strip() or conf < 0.78):
+                try:
+                    bin_bgr = binarize_adaptive_for_ocr(work_bgr)
+                    text_bin, conf_bin = self._run_rapidocr_with_orientation_check(engine, bin_bgr)
+                    if text_bin.strip() and (conf_bin > conf + 0.02 or not text.strip()):
+                        text, conf = text_bin, conf_bin
+                except Exception:
+                    pass
+
             if text.strip():
                 return text, conf
 

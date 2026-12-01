@@ -81,8 +81,17 @@ def is_vision_model_installed(
 def render_file_pages_as_jpeg_b64(file_path: str | Path, max_side: int = 1600, max_pages: int = 6) -> List[str]:
     """
     Renderiza páginas de PDF ou imagem em JPEG base64 nítido para o modelo de visão,
-    limitando a dimensão máxima para equilibrar legibilidade de letra cursiva e velocidade.
+    aplicando pré-processamento visual em CPU (deskew fino, remoção de sombra e realce
+    seletivo de caneta fraca) para maximizar a legibilidade de letra cursiva.
     """
+    import numpy as np
+    try:
+        import cv2
+        from core.image_preprocessor import preprocess_document_image
+    except Exception:
+        cv2 = None
+        preprocess_document_image = None
+
     p = Path(file_path)
     images_b64: List[str] = []
 
@@ -95,7 +104,16 @@ def render_file_pages_as_jpeg_b64(file_path: str | Path, max_side: int = 1600, m
             scale = min(max_side / longest, 2.5)
             scale = max(scale, 1.0)
             pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-            jpg_bytes = pix.tobytes("jpeg", jpg_quality=90)
+
+            if cv2 is not None and preprocess_document_image is not None:
+                img_rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+                img_bgr = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2BGR)
+                pre = preprocess_document_image(img_bgr)
+                ok, buf = cv2.imencode(".jpg", pre.image_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+                jpg_bytes = buf.tobytes() if ok else pix.tobytes("jpeg", jpg_quality=90)
+            else:
+                jpg_bytes = pix.tobytes("jpeg", jpg_quality=90)
+
             images_b64.append(base64.b64encode(jpg_bytes).decode("ascii"))
 
     return images_b64
@@ -133,13 +151,14 @@ def _build_vision_multi_entity_schema() -> Dict[str, Any]:
         "properties": {
             "endereco_completo": {"type": "string"},
             "inscricao_municipal": {"type": "string"},
+            "codigo_logradouro": {"type": "string"},
             "matricula_imovel": {"type": "string"},
             "cep": {"type": "string"},
             "valor": {"type": "string"},
             "observacoes": {"type": "string"},
         },
         "required": [
-            "endereco_completo", "inscricao_municipal", "matricula_imovel",
+            "endereco_completo", "inscricao_municipal", "codigo_logradouro", "matricula_imovel",
             "cep", "valor", "observacoes",
         ],
         "additionalProperties": False,
@@ -167,7 +186,7 @@ Extraia TODAS as informações reais visíveis no documento seguindo rigorosamen
    - Em "nome_pai" e "nome_mae", coloque a filiação dessa pessoa se estiver escrita (ex.: "filha de João Alves e Jovita Alves" -> nome_pai="JOÃO ALVES", nome_mae="JOVITA ALVES"). NÃO crie uma entrada separada em "pessoas" apenas para os pais se eles só aparecem como filiação.
    - Padronize datas no formato DD/MM/AAAA (ex.: "18.03.1935" -> "18/03/1935").
    - Mantenha CPF, RG e CEP exatamente com os dígitos legíveis na folha.
-2. IMÓVEIS: Liste CADA imóvel mencionado com seu endereço completo, inscrição municipal (IPTU / CL), matrícula (se houver), CEP e valor (se houver).
+2. IMÓVEIS: Liste CADA imóvel mencionado com seu endereço completo, inscrição municipal (IPTU), codigo_logradouro (CL / Código do Logradouro — ex.: "CL 03955-2" -> "03955-2", NÃO confundir com matrícula!), matrícula do imóvel no RGI (apenas se houver número de matrícula RGI), CEP e valor (se houver).
 3. OBSERVAÇÕES GERAIS: Liste notas soltas, pendências ou valores de custas/certidões/escritura.
 4. NUNCA invente dados que não estejam escritos na imagem. Se um campo não existir para aquela pessoa/imóvel, retorne string vazia "".
 5. Em "tipo_documento", retorne "FICHA_MANUSCRITA" para rascunhos/anotações livres, ou o tipo específico se for um documento oficial (RG, CNH, NASCIMENTO, CASAMENTO, OBITO, CERTIDAO_IMOVEL, IPTU, ESCRITURA, OUTROS)."""

@@ -79,6 +79,7 @@ PERSON_FIELD_PRIORITY: Dict[str, List[str]] = {
 PROPERTY_FIELD_PRIORITY: Dict[str, List[str]] = {
     "endereco_completo": ["ESCRITURA", "CERTIDAO_IMOVEL", "IPTU", "OUTROS"],
     "inscricao_municipal": ["IPTU", "ESCRITURA", "CERTIDAO_IMOVEL", "OUTROS"],
+    "codigo_logradouro": ["IPTU", "ESCRITURA", "CERTIDAO_IMOVEL", "OUTROS"],
     "matricula_imovel": ["CERTIDAO_IMOVEL", "ESCRITURA", "IPTU", "OUTROS"],
     "cep": ["IPTU", "ESCRITURA", "CERTIDAO_IMOVEL", "OUTROS"],
 }
@@ -97,6 +98,7 @@ PERSON_DISPLAY_FIELDS: List[Tuple[str, str]] = [
 PROPERTY_DISPLAY_FIELDS: List[Tuple[str, str]] = [
     ("endereco_completo", "Endereço + Complementos"),
     ("inscricao_municipal", "Inscrição Municipal"),
+    ("codigo_logradouro", "CL / Código do Logradouro"),
     ("matricula_imovel", "Matrícula do Imóvel"),
     ("cep", "CEP"),
 ]
@@ -310,7 +312,7 @@ class EntityResolver:
         imoveis_list = dados.get("imoveis")
         if isinstance(imoveis_list, list) and imoveis_list:
             for idx, im in enumerate(imoveis_list):
-                if isinstance(im, dict) and any(str(im.get(k) or "").strip() for k in ("endereco_completo", "inscricao_municipal", "matricula_imovel", "cep")):
+                if isinstance(im, dict) and any(str(im.get(k) or "").strip() for k in ("endereco_completo", "inscricao_municipal", "codigo_logradouro", "cl", "matricula_imovel", "cep")):
                     prop_id = self._match_or_create_property(session_id, im)
                     if prop_id:
                         self.db.add_extraction_link(
@@ -482,6 +484,7 @@ class EntityResolver:
                 imovel = {
                     "endereco_completo": dados.get("endereco_completo"),
                     "inscricao_municipal": dados.get("inscricao_municipal"),
+                    "codigo_logradouro": dados.get("codigo_logradouro") or dados.get("cl"),
                     "matricula_imovel": dados.get("matricula_imovel") or dados.get("matricula"),
                     "cep": dados.get("cep"),
                 }
@@ -490,15 +493,17 @@ class EntityResolver:
 
         end = _clean_extracted_value(imovel.get("endereco_completo"))
         insc = _clean_extracted_value(imovel.get("inscricao_municipal"))
+        cl = _clean_extracted_value(imovel.get("codigo_logradouro") or imovel.get("cl"))
         mat = _clean_extracted_value(imovel.get("matricula_imovel"))
         cep = _clean_extracted_value(imovel.get("cep"))
 
-        if not (end or insc or mat or cep):
+        if not (end or insc or cl or mat or cep):
             return None
 
         return {
             "endereco_completo": end,
             "inscricao_municipal": insc,
+            "codigo_logradouro": cl,
             "matricula_imovel": mat,
             "cep": cep,
         }
@@ -728,7 +733,10 @@ class EntityResolver:
                 prop_cand = self._extract_property_candidate(doc_type, dados) or {}
 
             for field_key, _ in PROPERTY_DISPLAY_FIELDS:
-                cleaned = _clean_extracted_value(prop_cand.get(field_key))
+                raw_val = prop_cand.get(field_key)
+                if not raw_val and field_key == "codigo_logradouro":
+                    raw_val = prop_cand.get("cl")
+                cleaned = _clean_extracted_value(raw_val)
                 if cleaned:
                     candidates_by_field[field_key].append(
                         FieldAlternative(

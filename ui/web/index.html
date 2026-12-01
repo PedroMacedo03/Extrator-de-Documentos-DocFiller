@@ -156,7 +156,7 @@
 
             <!-- Aba Pessoas -->
             <div id="view-pessoas" class="entities-scroll">
-              <div>
+              <div id="person-selector-zone" oncontextmenu="openEntityAreaContextMenu(event, 'PERSON')">
                 <div class="chips-header">
                   <span class="section-kicker">Selecione a Pessoa</span>
                   <div style="display:flex;gap:6px;">
@@ -186,10 +186,13 @@
 
             <!-- Aba Imóveis -->
             <div id="view-imoveis" class="entities-scroll hidden">
-              <div>
+              <div id="property-selector-zone" oncontextmenu="openEntityAreaContextMenu(event, 'PROPERTY')">
                 <div class="chips-header">
                   <span class="section-kicker">Selecione o Imóvel</span>
-                  <button id="btn-property-actions" class="btn hidden" style="height:24px;padding:0 8px;font-size:11px;" onclick="openPropertyActionsModal()">Gerenciar</button>
+                  <div style="display:flex;gap:6px;">
+                    <button class="btn" style="height:24px;padding:0 8px;font-size:11px;" onclick="promptAddProperty()">Novo Imóvel</button>
+                    <button id="btn-property-actions" class="btn hidden" style="height:24px;padding:0 8px;font-size:11px;" onclick="openPropertyActionsModal()">Gerenciar</button>
+                  </div>
                 </div>
                 <div id="property-chips" class="chips-wrap"></div>
               </div>
@@ -278,10 +281,11 @@
             <span class="pill">Clique para prévia rápida — Duplo clique envia para fila</span>
           </div>
           <div style="display:flex;gap:10px;align-items:center;">
-            <label class="auto-check-label" title="Lê documentos escritos à mão e rascunhos diretamente pela imagem usando Ollama Vision (qwen2.5vl:7b)">
-              <input id="upload-force-vision" type="checkbox" />
-              <span>Modo Manuscrito (Visão)</span>
-            </label>
+            <select id="upload-reading-mode" class="select" style="min-width:195px;" title="No modo Automático, o classificador local em CPU decide entre OCR Impresso e Visão (Manuscrito) após endireitar e clarear a imagem">
+              <option value="auto" selected>Leitura: Automática</option>
+              <option value="vision">Forçar Visão (Manuscrito)</option>
+              <option value="ocr">Forçar OCR (Impresso)</option>
+            </select>
             <span style="font-size:12px;color:var(--fg-muted);">Sessão de destino</span>
             <select id="upload-session-select" class="select" style="min-width:210px;"></select>
             <button class="btn" onclick="promptCreateSession(true)">Nova Sessão</button>
@@ -753,6 +757,9 @@
       <div id="modal-actions" class="modal-actions"></div>
     </div>
   </div>
+
+  <!-- Menu de Contexto Customizado (Botão Direito — Linear / Raycast) -->
+  <div id="context-menu" class="context-menu hidden"></div>
 
   <!-- Toast Discreto -->
   <div id="toast" class="toast hidden">

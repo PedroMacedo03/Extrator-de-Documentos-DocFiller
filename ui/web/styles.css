@@ -869,10 +869,12 @@ html, body {
 }
 
 .preview-img {
-  max-width: 100%;
+  display: block;
+  height: auto;
   border-radius: 6px;
   box-shadow: var(--shadow);
   background: #ffffff;
+  flex-shrink: 0;
 }
 
 .empty-state {
@@ -1840,4 +1842,54 @@ html, body {
   flex-wrap: wrap;
   gap: 14px;
   padding-top: 2px;
+}
+
+/* ── Menu de Contexto Customizado (Botão Direito — Linear / Raycast) ── */
+.context-menu {
+  position: fixed;
+  z-index: 2500;
+  min-width: 190px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ctx-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.ctx-item:hover {
+  background: var(--card-hover);
+}
+
+.ctx-item.danger {
+  color: var(--error);
+}
+
+.ctx-item.danger:hover {
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.ctx-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 4px;
 }

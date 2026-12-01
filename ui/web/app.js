@@ -314,6 +314,28 @@ function renderPersonsTab(persons) {
       state.editingFieldId = null;
       renderPersonsTab(persons);
     };
+    chip.oncontextmenu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      state.activePersonId = p.id;
+      renderPersonsTab(persons);
+      openContextMenu(e.clientX, e.clientY, [
+        { label: "Nova Pessoa", onClick: () => promptAddPerson() },
+        { label: "Renomear ou Mesclar", onClick: () => openPersonActionsModal() },
+        { sep: true },
+        {
+          label: "Excluir Pessoa",
+          danger: true,
+          onClick: () => {
+            backend.delete_person(p.id, state.activeSessionId, () => {
+              state.activePersonId = null;
+              selectSession(state.activeSessionId);
+              showToast("Pessoa excluída (Ctrl+Z para desfazer)", "info");
+            });
+          },
+        },
+      ]);
+    };
     chip.innerHTML = `
       <span class="dot ${isAct ? "dot-primary" : "dot-muted"}"></span>
       <span>${escapeHtml(p.display_name)}</span>
@@ -358,6 +380,28 @@ function renderPropertiesTab(properties) {
       state.editingFieldId = null;
       renderPropertiesTab(properties);
     };
+    chip.oncontextmenu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      state.activePropertyId = pr.id;
+      renderPropertiesTab(properties);
+      openContextMenu(e.clientX, e.clientY, [
+        { label: "Novo Imóvel", onClick: () => promptAddProperty() },
+        { label: "Renomear ou Gerenciar", onClick: () => openPropertyActionsModal() },
+        { sep: true },
+        {
+          label: "Excluir Imóvel",
+          danger: true,
+          onClick: () => {
+            backend.delete_property(pr.id, state.activeSessionId, () => {
+              state.activePropertyId = null;
+              selectSession(state.activeSessionId);
+              showToast("Imóvel excluído (Ctrl+Z para desfazer)", "info");
+            });
+          },
+        },
+      ]);
+    };
     chip.innerHTML = `
       <span class="dot ${isAct ? "dot-warning" : "dot-muted"}"></span>
       <span>${escapeHtml(pr.label)}</span>
@@ -380,6 +424,12 @@ function renderFieldsList(container, entityType, entityId, fields) {
     // Bloco especial para "Nome dos Pais": exibe "Nome dos Pais" no topo e "Mãe:" / "Pai:" em linhas separadas abaixo
     if (entityType === "PERSON" && f.key === "nome_pais") {
       renderParentsGroup(container, entityId, f);
+      return;
+    }
+
+    // Bloco especial para "Endereço" do Imóvel: separa Endereço Formal, Complemento e Bairro
+    if (entityType === "PROPERTY" && f.key === "endereco_completo") {
+      renderAddressGroup(container, entityId, f);
       return;
     }
 
@@ -504,6 +554,143 @@ function saveFieldEdit(entityType, entityId, fieldKey, value) {
     selectSession(state.activeSessionId);
     showToast(value === "__RESTORE__" ? "Valor extraído restaurado" : "Alteração salva manualmente", "success");
   });
+}
+
+function renderAddressGroup(container, propertyId, field) {
+  const group = document.createElement("div");
+  group.className = "parents-group";
+
+  const header = document.createElement("div");
+  header.className = "parents-group-header";
+
+  const title = document.createElement("span");
+  title.className = "field-label";
+  title.textContent = "Endereço";
+  header.appendChild(title);
+
+  if (field.has_conflict && field.alternatives.length) {
+    const cBtn = document.createElement("button");
+    cBtn.className = "conflict-pill";
+    cBtn.textContent = "Divergência";
+    cBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      openConflictModal("PROPERTY", propertyId, field);
+    };
+    header.appendChild(cBtn);
+  }
+  group.appendChild(header);
+
+  const subItems = [
+    { key: "endereco_logradouro", label: "Logradouro:", toastLabel: "Endereço Formal", value: field.logradouro || "", overridden: !!field.logradouro_overridden },
+    { key: "endereco_complemento", label: "Complemento:", toastLabel: "Complemento", value: field.complemento || "", overridden: !!field.complemento_overridden },
+    { key: "endereco_bairro", label: "Bairro:", toastLabel: "Bairro", value: field.bairro || "", overridden: !!field.bairro_overridden },
+  ];
+
+  subItems.forEach((sub) => {
+    const fid = `PROPERTY:${propertyId}:${sub.key}`;
+    const isSel = state.selectedFieldId === fid;
+    const isEd = state.editingFieldId === fid;
+
+    const row = document.createElement("div");
+    row.className = "parents-subrow" + (isEd ? " editing" : isSel ? " selected" : "");
+
+    const lbl = document.createElement("div");
+    lbl.className = "parents-sublabel";
+    lbl.style.width = "92px";
+    lbl.textContent = sub.label;
+    row.appendChild(lbl);
+
+    if (isEd) {
+      const edWrap = document.createElement("div");
+      edWrap.className = "inline-editor";
+      const inp = document.createElement("input");
+      inp.className = "input";
+      inp.value = sub.value;
+      inp.placeholder = `Digite ${sub.toastLabel}`;
+      inp.onkeydown = (ev) => {
+        if (ev.key === "Enter") saveFieldEdit("PROPERTY", propertyId, sub.key, inp.value);
+        if (ev.key === "Escape") {
+          state.editingFieldId = null;
+          renderSessionDetail();
+        }
+      };
+
+      const btnSave = document.createElement("button");
+      btnSave.className = "btn btn-primary";
+      btnSave.style.height = "26px";
+      btnSave.textContent = "Salvar";
+      btnSave.onclick = (ev) => {
+        ev.stopPropagation();
+        saveFieldEdit("PROPERTY", propertyId, sub.key, inp.value);
+      };
+
+      const btnCancel = document.createElement("button");
+      btnCancel.className = "btn";
+      btnCancel.style.height = "26px";
+      btnCancel.textContent = "Cancelar";
+      btnCancel.onclick = (ev) => {
+        ev.stopPropagation();
+        state.editingFieldId = null;
+        renderSessionDetail();
+      };
+
+      edWrap.appendChild(inp);
+      edWrap.appendChild(btnSave);
+      edWrap.appendChild(btnCancel);
+      row.appendChild(edWrap);
+      setTimeout(() => { inp.focus(); inp.select(); }, 20);
+    } else {
+      row.onclick = () => {
+        state.selectedFieldId = fid;
+        renderSessionDetail();
+      };
+      row.ondblclick = () => {
+        if (sub.value && backend) {
+          backend.copy_to_clipboard(sub.value);
+          showToast(`${sub.toastLabel} copiado para a área de transferência`, "success");
+        }
+      };
+
+      const val = document.createElement("div");
+      val.className = "field-value select-text" + (sub.value ? "" : " empty");
+      val.textContent = sub.value || "Não encontrado";
+      row.appendChild(val);
+
+      const actions = document.createElement("div");
+      actions.className = "field-actions";
+
+      if (sub.overridden) {
+        const badge = document.createElement("button");
+        badge.className = "override-pill";
+        badge.style.border = "none";
+        badge.style.cursor = "pointer";
+        badge.title = "Clique para restaurar o valor extraído original";
+        badge.textContent = "Editado";
+        badge.onclick = (ev) => {
+          ev.stopPropagation();
+          saveFieldEdit("PROPERTY", propertyId, sub.key, "__RESTORE__");
+        };
+        actions.appendChild(badge);
+      }
+
+      const editBtn = document.createElement("button");
+      editBtn.className = "edit-trigger";
+      editBtn.textContent = "Editar";
+      editBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        state.selectedFieldId = fid;
+        state.editingFieldId = fid;
+        renderSessionDetail();
+      };
+      actions.appendChild(editBtn);
+
+      row.appendChild(actions);
+    }
+
+    group.appendChild(row);
+  });
+
+  container.appendChild(group);
 }
 
 function renderParentsGroup(container, personId, field) {
@@ -770,7 +957,21 @@ function renderPreview() {
     document.getElementById("preview-pages").textContent = `Página ${res.page_index + 1} de ${res.total_pages}`;
     document.getElementById("btn-prev-page").disabled = res.page_index <= 0;
     document.getElementById("btn-next-page").disabled = res.page_index >= res.total_pages - 1;
-    canvas.innerHTML = `<img class="preview-img" src="${res.data_url}" alt="Prévia do documento" />`;
+    const pct = Math.round(state.previewZoom * 100);
+    canvas.innerHTML = "";
+    const img = document.createElement("img");
+    img.className = "preview-img";
+    img.src = res.data_url;
+    img.alt = "Prévia do documento";
+    img.style.width = `${pct}%`;
+    if (pct > 100) {
+      img.style.maxWidth = "none";
+      canvas.style.justifyContent = "flex-start";
+    } else {
+      img.style.maxWidth = "100%";
+      canvas.style.justifyContent = "center";
+    }
+    canvas.appendChild(img);
   });
 }
 
@@ -815,8 +1016,9 @@ function getUploadSessionId() {
   return sel && sel.value ? parseInt(sel.value, 10) : (state.activeSessionId || 0);
 }
 
-function getUploadForceVision() {
-  return Boolean(document.getElementById("upload-force-vision")?.checked);
+function getUploadReadingMode() {
+  const el = document.getElementById("upload-reading-mode");
+  return (el && el.value) ? el.value : "auto";
 }
 
 function resumeActiveSession() {
@@ -826,7 +1028,7 @@ function resumeActiveSession() {
 
 function pickUploadFiles() {
   if (!backend) return;
-  backend.pick_and_enqueue_files(getUploadSessionId(), getUploadForceVision(), (qStr) => {
+  backend.pick_and_enqueue_files(getUploadSessionId(), getUploadReadingMode(), (qStr) => {
     state.uploadQueue = JSON.parse(qStr || "[]");
     renderUploadQueue();
   });
@@ -2310,10 +2512,11 @@ function updateExplorerSelectionBar() {
 function pushFilesToQueue(paths) {
   if (!backend || !backend.enqueue_explorer_files || !paths || paths.length === 0) return;
   const sid = typeof getUploadSessionId === "function" ? getUploadSessionId() : 0;
-  const forceVision = Boolean(document.getElementById("upload-force-vision")?.checked);
-  backend.enqueue_explorer_files(JSON.stringify(paths), sid, forceVision, (ok) => {
+  const readingMode = typeof getUploadReadingMode === "function" ? getUploadReadingMode() : "auto";
+  backend.enqueue_explorer_files(JSON.stringify(paths), sid, readingMode, (ok) => {
     if (ok) {
-      const modeTxt = forceVision ? " (Modo Manuscrito)" : "";
+      const modeMap = { auto: " (Automático)", vision: " (Forçar Visão)", ocr: " (Forçar OCR)" };
+      const modeTxt = modeMap[readingMode] || "";
       const msg = paths.length === 1
         ? `Arquivo enviado para a fila de extração${modeTxt}`
         : `${paths.length} arquivos enviados para a fila de extração${modeTxt}`;
@@ -2422,3 +2625,89 @@ function undoSessionChange() {
     }
   });
 }
+
+// ── Menu de Contexto Customizado (Botão Direito em Pessoas e Imóveis) ──
+function openContextMenu(x, y, items) {
+  const menu = document.getElementById("context-menu");
+  if (!menu) return;
+  menu.innerHTML = "";
+  items.forEach((it) => {
+    if (it.sep) {
+      const sep = document.createElement("div");
+      sep.className = "ctx-sep";
+      menu.appendChild(sep);
+      return;
+    }
+    const btn = document.createElement("button");
+    btn.className = "ctx-item" + (it.danger ? " danger" : "");
+    btn.textContent = it.label;
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      closeContextMenu();
+      if (typeof it.onClick === "function") it.onClick();
+    };
+    menu.appendChild(btn);
+  });
+
+  menu.classList.remove("hidden");
+  const rect = menu.getBoundingClientRect();
+  const maxX = window.innerWidth - rect.width - 8;
+  const maxY = window.innerHeight - rect.height - 8;
+  menu.style.left = Math.max(8, Math.min(x, maxX)) + "px";
+  menu.style.top = Math.max(8, Math.min(y, maxY)) + "px";
+}
+
+function closeContextMenu() {
+  const menu = document.getElementById("context-menu");
+  if (menu) menu.classList.add("hidden");
+}
+
+function openEntityAreaContextMenu(e, entityType) {
+  e.preventDefault();
+  e.stopPropagation();
+  if (entityType === "PERSON") {
+    openContextMenu(e.clientX, e.clientY, [
+      { label: "Nova Pessoa", onClick: () => promptAddPerson() },
+    ]);
+  } else if (entityType === "PROPERTY") {
+    openContextMenu(e.clientX, e.clientY, [
+      { label: "Novo Imóvel", onClick: () => promptAddProperty() },
+    ]);
+  }
+}
+
+function promptAddProperty() {
+  if (!state.activeSessionId) return;
+  const inp = document.createElement("input");
+  inp.className = "input";
+  inp.placeholder = "Endereço ou identificação do imóvel";
+  openModal("Novo Imóvel", inp, [
+    { label: "Cancelar", onClick: closeModal },
+    {
+      label: "Adicionar",
+      primary: true,
+      onClick: () => {
+        if (!inp.value.trim()) return;
+        closeModal();
+        backend.create_property(state.activeSessionId, inp.value.trim(), (prid) => {
+          state.activePropertyId = prid;
+          selectSession(state.activeSessionId);
+          showToast("Imóvel adicionado", "success");
+        });
+      },
+    },
+  ]);
+  setTimeout(() => inp.focus(), 30);
+}
+
+// Fecha o menu customizado ao clicar fora, rolar ou apertar Esc, e bloqueia o menu padrão do Chromium fora de inputs
+window.addEventListener("click", () => closeContextMenu());
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeContextMenu();
+});
+window.addEventListener("contextmenu", (e) => {
+  const tag = (e.target && e.target.tagName || "").toUpperCase();
+  if (tag !== "INPUT" && tag !== "TEXTAREA") {
+    e.preventDefault();
+  }
+});

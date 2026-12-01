@@ -44,8 +44,12 @@ FIELD_KEY_LABELS: Dict[str, str] = {
     "pessoa_cidade": "Pessoa — Cidade / Município",
     "pessoa_uf": "Pessoa — Estado / UF",
     "imovel_matricula": "Imóvel — Matrícula",
+    "imovel_codigo_logradouro": "Imóvel — CL / Código do Logradouro",
     "imovel_cartorio": "Imóvel — Cartório / Ofício",
-    "imovel_endereco": "Imóvel — Endereço do Imóvel",
+    "imovel_endereco": "Imóvel — Endereço Formal (Logradouro e Número)",
+    "imovel_complemento": "Imóvel — Complemento (Apto, Bloco, Casa)",
+    "imovel_bairro": "Imóvel — Bairro",
+    "imovel_endereco_completo": "Imóvel — Endereço Completo",
     "imovel_area_total": "Imóvel — Área Total",
     "imovel_area_construida": "Imóvel — Área Construída",
     "imovel_inscricao_municipal": "Imóvel — Inscrição Municipal / IPTU",
@@ -120,6 +124,87 @@ def split_parents(raw_parents: str) -> Tuple[str, str]:
     if len(parts) >= 2:
         return (parts[1].upper(), parts[0].upper())
     return (parts[0].upper(), "")
+
+
+_COMPLEMENT_RE = re.compile(
+    r"\b(?:APTO\.?|APT\.?|APARTAMENTO|AP\.?|CASA|CS\.?|BLOCO|BL\.?|SALA|SL\.?|LOJA|LJ\.?|"
+    r"FUNDOS|FD\.?|COBERTURA|COB\.?|LOTE|LT\.?|QUADRA|QD\.?|ANDAR|ED\.?|EDIFICIO|EDIFÍCIO|"
+    r"COND\.?|CONDOMINIO|CONDOMÍNIO|CONJ\.?|CONJUNTO|GALPAO|GALPÃO|BOX|VAGA|TORRE|UNIDADE|PAV\.?|"
+    r"SOBRELOJA|TERREO|TÉRREO|ANEXO|FRENTE)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def split_address_br(raw_address: str) -> Tuple[str, str, str]:
+    """
+    Separa um endereço brasileiro em `(endereco_formal, complemento, bairro)`.
+    Exemplos:
+      "RUA SERRÃO, Nº 325 - APTO 101 - CASA 1 - ZUMBI - CEP 21.930-190"
+        -> ("RUA SERRÃO, Nº 325", "APTO 101 - CASA 1", "ZUMBI")
+      "AV. DOM HELDER CAMARA, 7471 - APTO 302 - ABOLIÇÃO - CEP 20.771-002"
+        -> ("AV. DOM HELDER CAMARA, 7471", "APTO 302", "ABOLIÇÃO")
+      "RUA DAS FLORES, 100, CENTRO, RIO DE JANEIRO - RJ"
+        -> ("RUA DAS FLORES, 100", "", "CENTRO")
+    """
+    txt = (raw_address or "").strip()
+    if not txt:
+        return ("", "", "")
+
+    # 1. Remove trecho de CEP (já existe campo próprio para CEP)
+    cleaned = re.sub(r"[\-,\s]*\bCEP\b\s*[:\-]?\s*\d{2}\.?\d{3}[\-.\s]?\d{3}\b", "", txt, flags=re.IGNORECASE).strip(" -,\t")
+    cleaned = re.sub(r"[\-,\s]*\b\d{5}\-\d{3}\b", "", cleaned).strip(" -,\t")
+
+    # 2. Remove UF solta no final (ex.: "- RJ", "/SP")
+    cleaned = re.sub(r"[\-/,]\s*(?:AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)\s*$", "", cleaned, flags=re.IGNORECASE).strip(" -,\t")
+
+    # 3. Quebra por separador principal (" - " / " – " / " — " / ";")
+    if re.search(r"\s+[\-–—]\s+|;", cleaned):
+        parts = [p.strip(" ,") for p in re.split(r"\s+[\-–—]\s+|;", cleaned) if p.strip(" ,")]
+    else:
+        # Quebra por vírgula preservando "Rua X, 123" juntos no 1º bloco
+        comma_parts = [p.strip() for p in cleaned.split(",") if p.strip()]
+        if len(comma_parts) >= 2 and re.match(r"^(?:N[º°O.]*\s*)?\d+[A-Za-z]?(?:\s|$)", comma_parts[1], flags=re.IGNORECASE):
+            # Se o 2º bloco tiver "123 APTO 201", separa número de complemento
+            num_and_rest = comma_parts[1]
+            m_comp = _COMPLEMENT_RE.search(num_and_rest)
+            if m_comp and m_comp.start() > 0:
+                first_formal = f"{comma_parts[0]}, {num_and_rest[:m_comp.start()].strip(' ,-')}"
+                parts = [first_formal, num_and_rest[m_comp.start():].strip(" ,-")] + comma_parts[2:]
+            else:
+                parts = [f"{comma_parts[0]}, {comma_parts[1]}"] + comma_parts[2:]
+        else:
+            parts = comma_parts
+
+    if not parts:
+        return ("", "", "")
+
+    formal = parts[0]
+    rest = parts[1:]
+
+    # Se o próprio 1º bloco tiver complemento embutido após o número (ex.: "RUA X, 325 APTO 101")
+    m_inline = _COMPLEMENT_RE.search(formal)
+    if m_inline and m_inline.start() > 3:
+        prefix = formal[:m_inline.start()].strip(" ,-")
+        suffix = formal[m_inline.start():].strip(" ,-")
+        if prefix:
+            formal = prefix
+            rest = [suffix] + rest
+
+    complements: List[str] = []
+    others: List[str] = []
+    for seg in rest:
+        # Ignora códigos de inscrição ou valores se vierem colados
+        if re.match(r"^(?:CL\s*\d+|R\$\s*[\d.,]+)$", seg, flags=re.IGNORECASE):
+            continue
+        if _COMPLEMENT_RE.search(seg):
+            complements.append(seg)
+        else:
+            others.append(seg)
+
+    # Em "CENTRO, RIO DE JANEIRO", o 1º item de `others` é o Bairro
+    bairro = others[0] if others else ""
+    complemento = " - ".join(complements)
+    return (formal.upper(), complemento.upper(), bairro.upper())
 
 
 def parse_address_parts(address: str) -> Dict[str, str]:
@@ -342,6 +427,8 @@ def build_session_payload(
                 "area_construida": "imovel_area_construida",
                 "inscricao_municipal": "imovel_inscricao_municipal",
                 "iptu": "imovel_inscricao_municipal",
+                "codigo_logradouro": "imovel_codigo_logradouro",
+                "cl": "imovel_codigo_logradouro",
                 "valor": "imovel_valor",
                 "valor_transacao": "imovel_valor",
                 "cidade": "imovel_cidade",
@@ -350,6 +437,28 @@ def build_session_payload(
             for src_key, dst_key in direct_prop_keys.items():
                 if pmap.get(src_key) and not values.get(dst_key):
                     values[dst_key] = pmap[src_key]
+
+            # Separa endereço do imóvel em formal, complemento e bairro (respeitando overrides individuais)
+            try:
+                pr_overrides = json.loads(prop_row.get("overrides_json") or "{}")
+            except Exception:
+                pr_overrides = {}
+            raw_im_addr = values.get("imovel_endereco", "")
+            if raw_im_addr:
+                values["imovel_endereco_completo"] = raw_im_addr
+            logr, comp, bair = split_address_br(raw_im_addr)
+            if pr_overrides.get("endereco_logradouro") and str(pr_overrides["endereco_logradouro"]).strip():
+                logr = str(pr_overrides["endereco_logradouro"]).strip().upper()
+            if pr_overrides.get("endereco_complemento") and str(pr_overrides["endereco_complemento"]).strip():
+                comp = str(pr_overrides["endereco_complemento"]).strip().upper()
+            if pr_overrides.get("endereco_bairro") and str(pr_overrides["endereco_bairro"]).strip():
+                bair = str(pr_overrides["endereco_bairro"]).strip().upper()
+            if logr:
+                values["imovel_endereco"] = logr
+            if comp:
+                values["imovel_complemento"] = comp
+            if bair:
+                values["imovel_bairro"] = bair
 
     # ── Dados do Requerente (configurados em Configurações -> Dados do Requerente) ──
     try:

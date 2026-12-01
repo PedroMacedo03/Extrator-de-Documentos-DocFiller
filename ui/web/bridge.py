@@ -30,7 +30,7 @@ from core.agents.ollama_agent import check_ollama_status
 from ui.state_gemini import AppState
 from automation.drivers.chrome_driver import ChromeBrowserDriver
 from automation.drivers.embedded_driver import EmbeddedBrowserDriver
-from automation.payload_builder import FIELD_KEY_LABELS, build_session_payload
+from automation.payload_builder import FIELD_KEY_LABELS, build_session_payload, split_address_br
 from automation.profile_manager import SiteProfileManager
 from automation.smart_mapper import map_dom_fields
 
@@ -110,12 +110,12 @@ class _WebExtractWorker(QThread):
     completed = Signal(str, dict)          # (job_id, result_dict)
     failed = Signal(str, str)              # (job_id, error_msg)
 
-    def __init__(self, job_id: str, file_path: str, session_id: int, force_vision: bool = False):
+    def __init__(self, job_id: str, file_path: str, session_id: int, reading_mode: str = "auto"):
         super().__init__()
         self.job_id = job_id
         self.file_path = file_path
         self.session_id = session_id
-        self.force_vision = force_vision
+        self.reading_mode = reading_mode
 
     def run(self):
         t0 = time.time()
@@ -132,7 +132,7 @@ class _WebExtractWorker(QThread):
                 file_path=self.file_path,
                 session_id=self.session_id,
                 progress_cb=lambda pct, msg: self.progress.emit(self.job_id, pct, msg),
-                force_vision=self.force_vision,
+                reading_mode=self.reading_mode,
             )
             elapsed = round(time.time() - t0, 1)
             n_docs = len(res.row_ids)
@@ -357,8 +357,8 @@ class DocFillerWebBridge(QObject):
                 "id": did,
                 "document_type": d.get("document_type") or "OUTROS",
                 "type_label": format_doc_type_label(d.get("document_type") or "OUTROS"),
-                "original_filename": d.get("original_filename") or "Documento",
-                "saved_file_path": d.get("saved_file_path") or "",
+                "original_filename": d.get("original_name") or d.get("original_filename") or "Documento",
+                "saved_file_path": d.get("file_path") or d.get("saved_file_path") or "",
                 "linked_to": ", ".join(doc_linked_labels.get(did, [])) or "Sem vínculo",
             })
 
@@ -395,8 +395,8 @@ class DocFillerWebBridge(QObject):
                         "id": pd["id"],
                         "document_type": pd.get("document_type") or "OUTROS",
                         "type_label": format_doc_type_label(pd.get("document_type") or "OUTROS"),
-                        "original_filename": pd.get("original_filename") or "Documento",
-                        "saved_file_path": pd.get("saved_file_path") or "",
+                        "original_filename": pd.get("original_name") or pd.get("original_filename") or "Documento",
+                        "saved_file_path": pd.get("file_path") or pd.get("saved_file_path") or "",
                     }
                     for pd in p_docs
                 ],
@@ -405,20 +405,40 @@ class DocFillerWebBridge(QObject):
         properties_out = []
         for pr in properties_raw:
             prid = pr["id"]
+            try:
+                pr_overrides = json.loads(pr.get("overrides_json") or "{}")
+            except Exception:
+                pr_overrides = {}
             fields = self.resolver.consolidate_property_data(prid)
             pr_docs = self.db.get_entity_extractions("PROPERTY", prid)
+            serialized_prop_fields = []
+            for f in fields:
+                sf = self._serialize_field(f)
+                if f.key == "endereco_completo":
+                    logr_val, comp_val, bair_val = split_address_br(f.display_value or "")
+                    logr_ov = "endereco_logradouro" in pr_overrides and bool(str(pr_overrides["endereco_logradouro"]).strip())
+                    comp_ov = "endereco_complemento" in pr_overrides and bool(str(pr_overrides["endereco_complemento"]).strip())
+                    bair_ov = "endereco_bairro" in pr_overrides and bool(str(pr_overrides["endereco_bairro"]).strip())
+                    sf["logradouro"] = str(pr_overrides["endereco_logradouro"]).strip().upper() if logr_ov else logr_val
+                    sf["complemento"] = str(pr_overrides["endereco_complemento"]).strip().upper() if comp_ov else comp_val
+                    sf["bairro"] = str(pr_overrides["endereco_bairro"]).strip().upper() if bair_ov else bair_val
+                    sf["logradouro_overridden"] = logr_ov
+                    sf["complemento_overridden"] = comp_ov
+                    sf["bairro_overridden"] = bair_ov
+                serialized_prop_fields.append(sf)
+
             properties_out.append({
                 "id": prid,
                 "label": pr.get("label") or "IMÓVEL SEM IDENTIFICAÇÃO",
                 "doc_count": int(pr.get("doc_count", 0) or 0),
-                "fields": [self._serialize_field(f) for f in fields],
+                "fields": serialized_prop_fields,
                 "documents": [
                     {
                         "id": pd["id"],
                         "document_type": pd.get("document_type") or "OUTROS",
                         "type_label": format_doc_type_label(pd.get("document_type") or "OUTROS"),
-                        "original_filename": pd.get("original_filename") or "Documento",
-                        "saved_file_path": pd.get("saved_file_path") or "",
+                        "original_filename": pd.get("original_name") or pd.get("original_filename") or "Documento",
+                        "saved_file_path": pd.get("file_path") or pd.get("saved_file_path") or "",
                     }
                     for pd in pr_docs
                 ],
@@ -525,6 +545,13 @@ class DocFillerWebBridge(QObject):
             self.db.touch_session(session_id)
         return ok
 
+    @Slot(int, str, result=int)
+    def create_property(self, session_id: int, label: str) -> int:
+        self._push_session_undo(session_id, "Adicionar imóvel")
+        prid = self.db.create_property(session_id, label=label.strip().upper())
+        self.db.touch_session(session_id)
+        return prid
+
     @Slot(int, str, int, result=bool)
     def rename_property(self, property_id: int, new_label: str, session_id: int) -> bool:
         if session_id > 0:
@@ -628,8 +655,8 @@ class DocFillerWebBridge(QObject):
     # Upload de Arquivos + Fila Local de Agentes
     # ──────────────────────────────────────────────────────────────────
 
-    @Slot(int, bool, result=str)
-    def pick_and_enqueue_files(self, session_id: int, force_vision: bool = False) -> str:
+    @Slot(int, str, result=str)
+    def pick_and_enqueue_files(self, session_id: int, reading_mode: str = "auto") -> str:
         files, _ = QFileDialog.getOpenFileNames(
             self._parent_window,
             "Selecionar Documentos para Extração",
@@ -637,10 +664,10 @@ class DocFillerWebBridge(QObject):
             "Documentos Suportados (*.pdf *.png *.jpg *.jpeg *.webp *.tif *.tiff);;PDFs (*.pdf);;Imagens (*.png *.jpg *.jpeg *.webp *.tif *.tiff);;Todos os Arquivos (*.*)",
         )
         if files:
-            self.enqueue_local_paths(files, session_id, force_vision=bool(force_vision))
+            self.enqueue_local_paths(files, session_id, reading_mode=reading_mode)
         return json.dumps(self._queue, ensure_ascii=False)
 
-    def enqueue_local_paths(self, paths: List[str], session_id: Optional[int] = None, force_vision: bool = False):
+    def enqueue_local_paths(self, paths: List[str], session_id: Optional[int] = None, reading_mode: str = "auto"):
         valid = [
             fp for fp in paths
             if Path(fp).suffix.lower() in (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp")
@@ -648,6 +675,15 @@ class DocFillerWebBridge(QObject):
         if not valid:
             self.toast_requested.emit("error", "Selecione apenas arquivos PDF ou Imagens (PNG, JPG, TIFF).")
             return
+
+        mode = (reading_mode or "auto").strip().lower()
+        if mode not in ("auto", "vision", "ocr"):
+            mode = "auto"
+        mode_labels = {
+            "auto": "Aguardando na fila (Leitura Automática)",
+            "vision": "Aguardando na fila (Forçar Visão)",
+            "ocr": "Aguardando na fila (Forçar OCR)",
+        }
 
         sid = session_id if session_id and session_id > 0 else self.db.get_or_create_default_session()
         for fp in valid:
@@ -666,10 +702,10 @@ class DocFillerWebBridge(QObject):
                 "file_path": str(p),
                 "size_str": size_str,
                 "session_id": sid,
-                "force_vision": bool(force_vision),
+                "reading_mode": mode,
                 "status": "queued",
                 "percent": 0,
-                "detail": "Aguardando na fila (Modo Manuscrito)" if force_vision else "Aguardando na fila",
+                "detail": mode_labels[mode],
             }
             self._queue.insert(0, job)
             self._pending_jobs.append(job)
@@ -704,7 +740,7 @@ class DocFillerWebBridge(QObject):
             job["id"],
             job["file_path"],
             job["session_id"],
-            force_vision=bool(job.get("force_vision", False)),
+            reading_mode=str(job.get("reading_mode", "auto")),
         )
         self._worker.progress.connect(self._on_job_progress, Qt.ConnectionType.QueuedConnection)
         self._worker.completed.connect(self._on_job_completed, Qt.ConnectionType.QueuedConnection)
@@ -1540,8 +1576,8 @@ class DocFillerWebBridge(QObject):
         except Exception as e:
             return json.dumps({"ok": False, "error": f"Falha ao gerar prévia rápida: {e}"}, ensure_ascii=False)
 
-    @Slot(str, int, bool, result=bool)
-    def enqueue_explorer_files(self, paths_json: str, session_id: int, force_vision: bool = False) -> bool:
+    @Slot(str, int, str, result=bool)
+    def enqueue_explorer_files(self, paths_json: str, session_id: int, reading_mode: str = "auto") -> bool:
         try:
             paths = json.loads(paths_json)
             if not isinstance(paths, list):
@@ -1550,7 +1586,7 @@ class DocFillerWebBridge(QObject):
             if not valid:
                 return False
             sid = session_id if session_id > 0 else None
-            self.enqueue_local_paths(valid, session_id=sid, force_vision=bool(force_vision))
+            self.enqueue_local_paths(valid, session_id=sid, reading_mode=reading_mode)
             return True
         except Exception:
             return False

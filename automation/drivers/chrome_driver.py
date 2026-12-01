@@ -55,18 +55,42 @@ class ChromeBrowserDriver(BaseBrowserDriver):
         self._driver = webdriver.Chrome(options=options)
         return True
 
+    def _sync_active_window(self) -> bool:
+        """
+        Garante que o WebDriver esteja apontando para uma aba válida.
+        Se a aba atual foi fechada ou o portal abriu uma nova aba (ex.: e-Cartório),
+        foca automaticamente na aba mais recente.
+        """
+        if self._driver is None:
+            return False
+        try:
+            handles = self._driver.window_handles
+            if not handles:
+                return False
+            try:
+                cur = self._driver.current_window_handle
+            except Exception:
+                cur = None
+            if cur not in handles or cur != handles[-1]:
+                self._driver.switch_to.window(handles[-1])
+            return True
+        except Exception:
+            self._driver = None
+            return False
+
     def is_alive(self) -> bool:
         if self._driver is None:
             return False
         try:
-            _ = self._driver.current_url
-            return True
+            handles = self._driver.window_handles
+            return bool(handles)
         except Exception:
             self._driver = None
             return False
 
     def navigate(self, url: str) -> bool:
         self.ensure_started()
+        self._sync_active_window()
         target = (url or "").strip()
         if not target:
             return False
@@ -76,7 +100,7 @@ class ChromeBrowserDriver(BaseBrowserDriver):
         return True
 
     def get_current_url(self) -> str:
-        if not self.is_alive():
+        if not self._sync_active_window():
             return ""
         try:
             return str(self._driver.current_url or "")
@@ -84,7 +108,7 @@ class ChromeBrowserDriver(BaseBrowserDriver):
             return ""
 
     def get_page_title(self) -> str:
-        if not self.is_alive():
+        if not self._sync_active_window():
             return ""
         try:
             return str(self._driver.title or "")
@@ -92,19 +116,21 @@ class ChromeBrowserDriver(BaseBrowserDriver):
             return ""
 
     def scan_dom_fields(self) -> List[Dict[str, Any]]:
-        if not self.is_alive():
+        if not self._sync_active_window():
             return []
         try:
-            res = self._driver.execute_script(f"return {DOM_SCANNER_JS}")
+            script = f"return {DOM_SCANNER_JS.strip()}"
+            res = self._driver.execute_script(script)
             return res if isinstance(res, list) else []
         except Exception:
             return []
 
     def fill_mapped_fields(self, items: List[Dict[str, Any]]) -> Dict[str, Any]:
-        if not self.is_alive():
+        if not self._sync_active_window():
             return {"filled": [], "failed": [{"selector": "", "label": "Chrome", "error": "Chrome dedicado não está aberto"}]}
         try:
-            res = self._driver.execute_script(f"return ({DOM_FILLER_JS})(arguments[0]);", items)
+            script = f"return ({DOM_FILLER_JS.strip()})(arguments[0]);"
+            res = self._driver.execute_script(script, items)
             if isinstance(res, dict):
                 return res
             return {"filled": [], "failed": []}
@@ -112,10 +138,11 @@ class ChromeBrowserDriver(BaseBrowserDriver):
             return {"filled": [], "failed": [{"selector": "", "label": "Chrome", "error": str(e)}]}
 
     def detect_captcha_or_gate(self) -> Dict[str, Any]:
-        if not self.is_alive():
+        if not self._sync_active_window():
             return {"detected": False, "reason": ""}
         try:
-            res = self._driver.execute_script(f"return {DOM_CAPTCHA_CHECK_JS}")
+            script = f"return {DOM_CAPTCHA_CHECK_JS.strip()}"
+            res = self._driver.execute_script(script)
             return res if isinstance(res, dict) else {"detected": False, "reason": ""}
         except Exception:
             return {"detected": False, "reason": ""}

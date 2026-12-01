@@ -181,6 +181,7 @@ class DeterministicEvidence:
     uf_emissor: Optional[str] = None
     # Dados de Imóvel
     inscricao_municipal: Optional[str] = None
+    codigo_logradouro: Optional[str] = None
     matricula_imovel: Optional[str] = None
     endereco_imovel: Optional[str] = None
     cep_imovel: Optional[str] = None
@@ -224,6 +225,8 @@ class DeterministicEvidence:
             lines.append(f"- RA Militar: {self.numero_ra_militar}")
         if self.inscricao_municipal:
             lines.append(f"- Inscrição Municipal do Imóvel: {self.inscricao_municipal}")
+        if self.codigo_logradouro:
+            lines.append(f"- CL / Código do Logradouro: {self.codigo_logradouro}")
         if self.matricula_imovel:
             lines.append(f"- Matrícula do Imóvel: {self.matricula_imovel}")
         if self.cep_imovel:
@@ -411,6 +414,13 @@ class DeterministicExtractorAgent:
         )
         if m_insc:
             ev.inscricao_municipal = m_insc.group(1).strip(" .-")
+
+        m_cl = re.search(
+            r"\b(?:C\.?\s*L\.?|COD(?:IGO)?\s*(?:DO\s+)?LOGRADOURO)\s*[:.\-|]?\s*(\d{2,8}(?:[\-./]\d{1,3})?)\b",
+            norm,
+        )
+        if m_cl:
+            ev.codigo_logradouro = m_cl.group(1).strip()
 
         m_mat_imovel = re.search(
             r"\bMATRICULA\s*(?:N[º°O.]?|NUMERO)?\s*[:.\-|]?\s*(\d{1,3}(?:\.\d{3})*|\d{2,9})\b",
@@ -672,6 +682,7 @@ class DeterministicExtractorAgent:
             if evidence.inscricao_municipal and evidence.endereco_imovel and evidence.cep_imovel:
                 imovel = PropertyInfo(
                     inscricao_municipal=evidence.inscricao_municipal,
+                    codigo_logradouro=evidence.codigo_logradouro,
                     matricula_imovel=evidence.matricula_imovel,
                     endereco_completo=evidence.endereco_imovel,
                     cep=evidence.cep_imovel,
@@ -702,9 +713,10 @@ class DeterministicExtractorAgent:
             data_obito=evidence.data_obito,
         )
         imovel = None
-        if any((evidence.inscricao_municipal, evidence.matricula_imovel, evidence.endereco_imovel, evidence.cep_imovel)):
+        if any((evidence.inscricao_municipal, evidence.codigo_logradouro, evidence.matricula_imovel, evidence.endereco_imovel, evidence.cep_imovel)):
             imovel = PropertyInfo(
                 inscricao_municipal=evidence.inscricao_municipal,
+                codigo_logradouro=evidence.codigo_logradouro,
                 matricula_imovel=evidence.matricula_imovel,
                 endereco_completo=evidence.endereco_imovel,
                 cep=evidence.cep_imovel,

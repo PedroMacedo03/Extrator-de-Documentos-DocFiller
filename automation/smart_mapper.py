@@ -58,6 +58,7 @@ _HEURISTIC_RULES: List[Tuple[List[str], str]] = [
     ([r"\bmatricula\b", r"num.*matric"], "imovel_matricula"),
     ([r"\bcartorio\b", r"\boficio\b", r"\bserventia\b", r"registro.*imoveis"], "imovel_cartorio"),
     ([r"\biptu\b", r"inscricao.*municipal", r"cadastro.*imobiliario", r"\bsql\b"], "imovel_inscricao_municipal"),
+    ([r"\bcod(?:igo)?.*logradouro\b", r"\bc\.?\s*l\.?\b", r"\bcod_?logradouro\b"], "imovel_codigo_logradouro"),
     ([r"area.*construida"], "imovel_area_construida"),
     ([r"area.*total", r"area.*terreno", r"metragem"], "imovel_area_total"),
     ([r"valor.*imovel", r"valor.*venal", r"valor.*transacao"], "imovel_valor"),

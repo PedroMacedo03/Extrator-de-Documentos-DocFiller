@@ -18,8 +18,9 @@ class Person(BaseModel):
 
 class PropertyInfo(BaseModel):
     """Representa dados identificadores de um imóvel."""
-    inscricao_municipal: Optional[str] = Field(None, description="Inscrição municipal ou número do cadastro na prefeitura")
-    matricula_imovel: Optional[str] = Field(None, description="Número da matrícula do imóvel")
+    inscricao_municipal: Optional[str] = Field(None, description="Inscrição municipal ou número do cadastro na prefeitura (IPTU)")
+    codigo_logradouro: Optional[str] = Field(None, description="CL / Código do Logradouro do imóvel na prefeitura (não confundir com matrícula RGI)")
+    matricula_imovel: Optional[str] = Field(None, description="Número da matrícula do imóvel no Registro Geral de Imóveis (RGI)")
     endereco_completo: Optional[str] = Field(None, description="Endereço completo do imóvel")
     cep: Optional[str] = Field(None, description="CEP do imóvel")
 

@@ -117,15 +117,23 @@ class LocalAgentOrchestrator:
         session_id: Optional[int] = None,
         progress_cb: Optional[Callable[[int, str], None]] = None,
         force_vision: bool = False,
+        reading_mode: str = "auto",  # "auto" | "vision" | "ocr"
     ) -> PipelineResult:
         """
         Executa todo o pipeline local para um arquivo e persiste os resultados no banco.
-        Quando `force_vision=True` (Modo Manuscrito) ou quando o RapidOCR retorna texto
-        vazio/confiança muito baixa, aciona automaticamente o Agente de Visão Local.
+        - reading_mode="auto" (padrão): usa o classificador binário leve em CPU (~25 ms)
+          para enviar manuscritos direto ao Agente Visão e documentos impressos ao RapidOCR
+          (com pré-processamento visual em ambos).
+        - reading_mode="vision" (ou force_vision=True): vai direto ao Agente Visão.
+        - reading_mode="ocr": força o pipeline de OCR impresso.
         """
         def _emit(pct: int, msg: str):
             if progress_cb:
                 progress_cb(pct, msg)
+
+        mode = "vision" if force_vision else (reading_mode or "auto").strip().lower()
+        if mode not in ("auto", "vision", "ocr"):
+            mode = "auto"
 
         result = PipelineResult()
         src_path = Path(file_path)
@@ -137,8 +145,9 @@ class LocalAgentOrchestrator:
         if saved_path.suffix.lower() in (".tif", ".tiff"):
             saved_path = convert_image_to_pdf(saved_path, saved_path.parent)
 
-        # Modo Manuscrito / Visão explícito: pula OCR impresso e vai direto para o VLM local
-        if force_vision:
+        # Modo Visão explícito: pula OCR impresso e vai direto para o VLM local
+        if mode == "vision":
+            _emit(20, "Endireitando, clareando e preparando página para o Agente Visão")
             return self._run_vision_pipeline(
                 saved_path=saved_path,
                 original_name=src_path.name,
@@ -147,14 +156,38 @@ class LocalAgentOrchestrator:
                 emit_cb=_emit,
             )
 
-        # 2. Agente 1: OCR Híbrido Local (PyMuPDF + RapidOCR Latino)
-        _emit(25, "Agente 1 (RapidOCR Latino): lendo páginas e verificando orientação")
+        # Modo Automático: classificador binário leve em CPU (zero VRAM, ~25 ms)
+        if mode == "auto" and self.routing_mode != "deterministic_only":
+            try:
+                from core.image_preprocessor import inspect_file_for_auto_routing
+                _emit(16, "Analisando tipo de leitura (Modo Automático em CPU)")
+                is_native_pdf, decision = inspect_file_for_auto_routing(saved_path)
+                if not is_native_pdf and decision is not None:
+                    blur_note = " (aviso: imagem com foco baixo)" if decision.is_blurry else ""
+                    if decision.route == "VISION":
+                        if ensure_ollama_running(self.ollama_base_url) and is_vision_model_installed(self.vision_model, self.ollama_base_url):
+                            reason_txt = ", ".join(decision.reasons[:2]) or "escrita livre/manuscrita"
+                            _emit(24, f"Classificador Automático -> Visão ({reason_txt}){blur_note}")
+                            return self._run_vision_pipeline(
+                                saved_path=saved_path,
+                                original_name=src_path.name,
+                                session_id=session_id,
+                                result=result,
+                                emit_cb=_emit,
+                            )
+                    elif decision.is_blurry:
+                        _emit(20, "Endireitando e clareando imagem (aviso: foto levemente desfocada)")
+            except Exception:
+                pass
+
+        # 2. Agente 1: OCR Híbrido Local (PyMuPDF + Pré-processamento + RapidOCR Latino)
+        _emit(25, "Agente 1 (RapidOCR Latino): endireitando, clareando e lendo páginas")
         pages, page_confs, avg_conf = self.ocr.extract_pages_with_meta(saved_path)
         total_chars = sum(len(p.strip()) for p in pages)
 
         # Fallback automático para Visão Local em manuscritos ou scans de baixíssima legibilidade
         looks_handwritten_or_unreadable = (total_chars < 120) or (avg_conf > 0 and avg_conf < 0.72)
-        if looks_handwritten_or_unreadable and self.routing_mode != "deterministic_only":
+        if looks_handwritten_or_unreadable and mode != "ocr" and self.routing_mode != "deterministic_only":
             if ensure_ollama_running(self.ollama_base_url) and is_vision_model_installed(self.vision_model, self.ollama_base_url):
                 _emit(30, f"Documento manuscrito ou baixa confiança ({avg_conf:.0%}): acionando Agente Visão ({self.vision_model})")
                 return self._run_vision_pipeline(
@@ -187,6 +220,7 @@ class LocalAgentOrchestrator:
             and len(segments) == 1
             and segments[0][2] == "OUTROS"
             and avg_conf < 0.995
+            and mode != "ocr"
             and self.routing_mode != "deterministic_only"
         ):
             if ensure_ollama_running(self.ollama_base_url) and is_vision_model_installed(self.vision_model, self.ollama_base_url):
