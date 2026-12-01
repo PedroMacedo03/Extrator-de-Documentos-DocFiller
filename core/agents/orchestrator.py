@@ -180,6 +180,25 @@ class LocalAgentOrchestrator:
             segments = self.segmenter.segment(pages)
 
         multi = len(segments) > 1
+        # Se for documento digitalizado/foto que não bateu com nenhum dos 19 tipos oficiais (OUTROS),
+        # aciona automaticamente o Agente Visão Multi-Entidade (ex.: fichas manuscritas, rascunhos de inventário).
+        if (
+            not multi
+            and len(segments) == 1
+            and segments[0][2] == "OUTROS"
+            and avg_conf < 0.995
+            and self.routing_mode != "deterministic_only"
+        ):
+            if ensure_ollama_running(self.ollama_base_url) and is_vision_model_installed(self.vision_model, self.ollama_base_url):
+                _emit(48, f"Documento livre/digitalizado (OUTROS): acionando Agente Visão Multi-Entidade ({self.vision_model})")
+                return self._run_vision_pipeline(
+                    saved_path=saved_path,
+                    original_name=src_path.name,
+                    session_id=session_id,
+                    result=result,
+                    emit_cb=_emit,
+                )
+
         if multi:
             sub_paths = split_pdf(saved_path, segments, saved_path.parent, saved_path.stem)
         else:

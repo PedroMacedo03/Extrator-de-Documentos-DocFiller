@@ -27,8 +27,7 @@ if web_dir.exists():
         if fpath.is_file():
             datas += [(str(fpath), "ui/web")]
 
-# 2. PySide6 WebEngine / WebChannel + QFluentWidgets (módulos auxiliares importados)
-datas += collect_data_files("qfluentwidgets")
+# 2. PySide6 WebEngine / WebChannel
 hiddenimports += [
     "PySide6.QtWebEngineWidgets",
     "PySide6.QtWebEngineCore",
@@ -89,9 +88,6 @@ hiddenimports += [
     "automation.drivers.chrome_driver",
     "ui.state_gemini",
     "ui.web.bridge",
-    "ui.sessions.entity_panel",
-    "ui.sessions.session_list_panel",
-    "ui.sessions_page_gemini",
 ]
 
 # 7. Tesseract portátil (se presente como fallback secundário)

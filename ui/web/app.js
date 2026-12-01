@@ -815,6 +815,10 @@ function getUploadSessionId() {
   return sel && sel.value ? parseInt(sel.value, 10) : (state.activeSessionId || 0);
 }
 
+function getUploadForceVision() {
+  return Boolean(document.getElementById("upload-force-vision")?.checked);
+}
+
 function resumeActiveSession() {
   switchPage("upload");
   syncUploadSessionSelect();
@@ -822,7 +826,7 @@ function resumeActiveSession() {
 
 function pickUploadFiles() {
   if (!backend) return;
-  backend.pick_and_enqueue_files(getUploadSessionId(), (qStr) => {
+  backend.pick_and_enqueue_files(getUploadSessionId(), getUploadForceVision(), (qStr) => {
     state.uploadQueue = JSON.parse(qStr || "[]");
     renderUploadQueue();
   });

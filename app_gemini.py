@@ -71,16 +71,27 @@ class DocFillerWebView(QWebEngineView):
             if paths:
                 event.acceptProposedAction()
                 self.page().runJavaScript(
-                    "typeof getUploadSessionId === 'function' ? getUploadSessionId() : 0",
-                    lambda sid: self._on_drop_session_resolved(paths, sid),
+                    "JSON.stringify({sid: (typeof getUploadSessionId === 'function' ? getUploadSessionId() : 0), fv: (typeof getUploadForceVision === 'function' ? getUploadForceVision() : false)})",
+                    0,
+                    lambda raw: self._on_drop_session_resolved(paths, raw),
                 )
                 return
         super().dropEvent(event)
 
-    def _on_drop_session_resolved(self, paths, sid):
+    def _on_drop_session_resolved(self, paths, raw):
+        import json as _json
         self.page().runJavaScript("if (typeof switchPage === 'function') switchPage('upload');")
-        session_id = int(sid) if isinstance(sid, (int, float)) and sid > 0 else None
-        self._bridge.enqueue_local_paths(paths, session_id=session_id)
+        session_id = None
+        force_vision = False
+        try:
+            info = _json.loads(raw) if isinstance(raw, str) else {}
+            sid = info.get("sid", 0)
+            if isinstance(sid, (int, float)) and sid > 0:
+                session_id = int(sid)
+            force_vision = bool(info.get("fv", False))
+        except Exception:
+            pass
+        self._bridge.enqueue_local_paths(paths, session_id=session_id, force_vision=force_vision)
 
 
 def _enable_windows_dark_titlebar(hwnd: int):

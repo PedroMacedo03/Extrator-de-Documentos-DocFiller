@@ -1,17 +1,12 @@
-"""
-DocFiller — Módulo Automation
-=============================
-[GEMINI - CORREÇÃO C4]: Pacote Python explícito para importações seguras do motor Selenium.
-"""
+"""DocFiller v2.0 — Módulo de Automação Web (Motor Duplo)."""
 
-from .browser_gemini import BrowserManager
-from .field_handlers_gemini import FieldHandlers
-from .form_filler_gemini import FormFiller
-from .session_manager_gemini import SessionManager
+from .payload_builder import build_session_payload, FIELD_KEY_LABELS
+from .profile_manager import SiteProfileManager
+from .smart_mapper import map_dom_fields
 
 __all__ = [
-    "BrowserManager",
-    "FieldHandlers",
-    "FormFiller",
-    "SessionManager",
+    "build_session_payload",
+    "FIELD_KEY_LABELS",
+    "SiteProfileManager",
+    "map_dom_fields",
 ]

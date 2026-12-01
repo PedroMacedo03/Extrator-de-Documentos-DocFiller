@@ -45,7 +45,6 @@ from core.agents.ollama_agent import (
 )
 from core.agents.orchestrator import LocalAgentOrchestrator
 from core.database_gemini import DatabaseManager
-from ui.settings_page_gemini import SettingsPage
 
 
 def test_rapidocr_latin_and_rotation():
@@ -205,14 +204,16 @@ def test_ollama_flat_schemas_and_mock_extraction():
 
 
 def test_settings_page_instantiation():
+    import json
+    from ui.web.bridge import DocFillerWebBridge
     app = QApplication.instance() or QApplication(sys.argv)
-    page = SettingsPage()
-    assert hasattr(page, "ollamaUrlInput")
-    assert hasattr(page, "modelCombo")
-    assert hasattr(page, "routingCombo")
-    assert hasattr(page, "btnTestOllama")
-    assert not hasattr(page, "apiInput"), "Campo de API Key do Google AI Studio deve ter sido removido"
-    print("[OK] SettingsPage v2.0 (100% Local) validada!")
+    bridge = DocFillerWebBridge()
+    cfg = json.loads(bridge.get_settings())
+    assert "ollama_base_url" in cfg
+    assert "ollama_model" in cfg
+    assert "routing_mode" in cfg
+    assert "gemini_api_key" not in cfg, "API Key do Google AI Studio não deve existir na v2.0"
+    print("[OK] Configurações v2.0 via DocFillerWebBridge (100% Local) validadas!")
 
 
 if __name__ == "__main__":

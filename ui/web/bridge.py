@@ -10,6 +10,7 @@ sem precisar de servidor HTTP externo.
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 import json
 import os
 import time
@@ -23,17 +24,85 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
 from core.database_gemini import DatabaseManager
 from core.entity_resolver_gemini import EntityResolver
 from core.ocr_local_gemini import get_rapidocr_engine
+from core.paths import APP_DIR, DATA_DIR, DOCUMENTS_DIR
 from core.agents.orchestrator import LocalAgentOrchestrator
 from core.agents.ollama_agent import check_ollama_status
 from ui.state_gemini import AppState
-from ui.sessions.entity_panel import format_doc_type_label
-from ui.sessions.session_list_panel import format_datetime_br
-from ui.sessions_page_gemini import resolve_doc_path
 from automation.drivers.chrome_driver import ChromeBrowserDriver
 from automation.drivers.embedded_driver import EmbeddedBrowserDriver
 from automation.payload_builder import FIELD_KEY_LABELS, build_session_payload
 from automation.profile_manager import SiteProfileManager
 from automation.smart_mapper import map_dom_fields
+
+
+DOC_TYPE_FRIENDLY_LABELS: Dict[str, str] = {
+    "RG": "CARTEIRA DE IDENTIDADE",
+    "CIN": "CARTEIRA DE IDENTIDADE NACIONAL",
+    "CNH": "CARTEIRA NACIONAL DE HABILITAÇÃO",
+    "CPF": "COMPROVANTE DE CADASTRO DE PESSOA FÍSICA",
+    "NASCIMENTO": "CERTIDÃO DE NASCIMENTO",
+    "CASAMENTO": "CERTIDÃO DE CASAMENTO",
+    "OBITO": "CERTIDÃO DE ÓBITO",
+    "ESCRITURA": "ESCRITURA PÚBLICA",
+    "ESCRITURA_COMPRA_VENDA": "ESCRITURA DE COMPRA E VENDA",
+    "IPTU": "IMPOSTO PREDIAL E TERRITORIAL URBANO",
+    "CERTIDAO_IMOVEL": "CERTIDÃO DE MATRÍCULA DE IMÓVEL",
+    "FICHA_MANUSCRITA": "FICHA MANUSCRITA",
+    "TITULO_ELEITOR": "TÍTULO DE ELEITOR",
+    "PASSAPORTE": "PASSAPORTE",
+    "CERTIFICADO_RESERVISTA": "CERTIFICADO DE RESERVISTA",
+    "CARTAO_SUS": "CARTÃO NACIONAL DE SAÚDE",
+    "CARTEIRA_ESTUDANTE_DNE": "CARTEIRA DE IDENTIFICAÇÃO ESTUDANTIL",
+    "CARTEIRA_CONSELHO": "CARTEIRA DE CONSELHO PROFISSIONAL",
+    "IDENTIDADE_FUNCIONAL": "IDENTIDADE FUNCIONAL",
+    "CERTIFICADO_DIPLOMA": "CERTIFICADO OU DIPLOMA",
+    "CTPS": "CARTEIRA DE TRABALHO E PREVIDÊNCIA SOCIAL",
+    "OUTROS": "DOCUMENTO",
+}
+
+
+def format_doc_type_label(doc_type: str) -> str:
+    t = str(doc_type or "OUTROS").strip().upper()
+    return DOC_TYPE_FRIENDLY_LABELS.get(t, t)
+
+
+def format_datetime_br(val: Any) -> str:
+    """Formata timestamps do banco no padrão brasileiro HH:MM - DD/MM/AAAA."""
+    if not val:
+        return "Não informado"
+    if isinstance(val, datetime):
+        return val.strftime("%H:%M - %d/%m/%Y")
+    val_str = str(val).strip()
+    try:
+        clean = val_str.split(".")[0].replace("T", " ")
+        if len(clean) >= 19:
+            dt = datetime.strptime(clean[:19], "%Y-%m-%d %H:%M:%S")
+            return dt.strftime("%H:%M - %d/%m/%Y")
+        elif len(clean) == 10:
+            dt = datetime.strptime(clean, "%Y-%m-%d")
+            return dt.strftime("%d/%m/%Y")
+    except Exception:
+        pass
+    return val_str
+
+
+def resolve_doc_path(file_path: str) -> Optional[Path]:
+    if not file_path:
+        return None
+    p = Path(file_path)
+    if p.is_file():
+        return p
+    for base in (APP_DIR, DATA_DIR, DATA_DIR.parent, Path.cwd()):
+        cand = base / file_path
+        if cand.is_file():
+            return cand
+    # Fallback: busca pelo nome do arquivo dentro de DATA_DIR/documents
+    fname = p.name
+    if fname and DOCUMENTS_DIR.exists():
+        for match in DOCUMENTS_DIR.rglob(fname):
+            if match.is_file():
+                return match
+    return None
 
 
 class _WebExtractWorker(QThread):
@@ -559,16 +628,16 @@ class DocFillerWebBridge(QObject):
     # Upload de Arquivos + Fila Local de Agentes
     # ──────────────────────────────────────────────────────────────────
 
-    @Slot(int, result=str)
-    def pick_and_enqueue_files(self, session_id: int) -> str:
+    @Slot(int, bool, result=str)
+    def pick_and_enqueue_files(self, session_id: int, force_vision: bool = False) -> str:
         files, _ = QFileDialog.getOpenFileNames(
             self._parent_window,
             "Selecionar Documentos para Extração",
             "",
-            "Documentos Suportados (*.pdf *.png *.jpg *.jpeg *.tif *.tiff);;PDFs (*.pdf);;Imagens (*.png *.jpg *.jpeg *.tif *.tiff);;Todos os Arquivos (*.*)",
+            "Documentos Suportados (*.pdf *.png *.jpg *.jpeg *.webp *.tif *.tiff);;PDFs (*.pdf);;Imagens (*.png *.jpg *.jpeg *.webp *.tif *.tiff);;Todos os Arquivos (*.*)",
         )
         if files:
-            self.enqueue_local_paths(files, session_id)
+            self.enqueue_local_paths(files, session_id, force_vision=bool(force_vision))
         return json.dumps(self._queue, ensure_ascii=False)
 
     def enqueue_local_paths(self, paths: List[str], session_id: Optional[int] = None, force_vision: bool = False):
