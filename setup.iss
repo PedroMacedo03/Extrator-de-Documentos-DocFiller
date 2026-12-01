@@ -19,6 +19,7 @@ OutputBaseFilename=DocFiller_Setup_v{#MyAppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+InfoAfterFile=docs\POS_INSTALACAO.txt
 
 [Languages]
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"

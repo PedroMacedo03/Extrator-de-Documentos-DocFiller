@@ -1,0 +1,24 @@
+DocFiller v2.0.0 — Guia Rápido de Requisitos Locais
+===================================================
+
+O que JÁ funciona imediatamente após esta instalação (sem instalar mais nada):
+  - Interface completa 100% offline (Sessões, Upload com Explorador Integrado e Prévia Rápida)
+  - Extração local instantânea de documentos padronizados (RG, CNH, CPF, Certidões estruturadas) via RapidOCR Latino PP-OCRv5 + Regras Determinísticas
+  - Automação Web no Navegador Embutido (Certidões Gratuitas: TJRJ, TRF2, PGE RJ, CNDT, Receita Federal, Quitação Fiscal RJ, FUNESBOM)
+
+Componentes opcionais externos (não embutidos devido ao tamanho):
+
+1. Ollama + Modelos de IA Local (~10,7 GB no total)
+   Necessário para: escrituras longas, matrículas complexas e leitura de documentos escritos à mão (Modo Manuscrito / Visão).
+   Como ativar:
+     a) Instale o Ollama gratuitamente em: https://ollama.com/download
+     b) Abra a aba "Configurações" dentro do DocFiller e clique em "Baixar Modelos no Ollama"
+        (ou execute no terminal:
+           ollama pull qwen2.5:7b-instruct
+           ollama pull qwen2.5vl:7b )
+
+2. Google Chrome (instalado no Windows)
+   Necessário apenas para os portais marcados como "Chrome Dedicado" (portais pagos que exigem login persistente ou certificado digital, como ONR Registradores, CENSEC, 1º Ofício e e-Cartório RJ).
+
+Privacidade:
+  Todos os seus documentos, dados de clientes e dados de requerente ficam salvos exclusivamente no seu computador.

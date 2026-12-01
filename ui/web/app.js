@@ -906,7 +906,41 @@ function loadSettings() {
     } else {
       ocrTitle.textContent = "RapidOCR Indisponível";
     }
+    refreshLocalRequirements();
   });
+}
+
+function refreshLocalRequirements() {
+  if (!backend || !backend.get_local_requirements_status) return;
+  backend.get_local_requirements_status((jsonStr) => {
+    const st = JSON.parse(jsonStr || "{}");
+    const box = document.getElementById("local-reqs-list");
+    if (!box) return;
+    const row = (label, ok, detail) =>
+      `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <span><strong>${esc(label)}</strong> — <span style="color:var(--fg-muted);">${esc(detail)}</span></span>
+        <span class="pill" style="color:${ok ? "var(--success)" : "var(--warning)"};">${ok ? "Instalado" : "Opcional / Pendente"}</span>
+      </div>`;
+
+    box.innerHTML = [
+      row("Servidor Ollama", st.ollama_installed, st.ollama_running ? "Instalado e em execução" : (st.ollama_installed ? "Instalado (inicia automaticamente ao extrair)" : "Necessário para escrituras longas e manuscritos")),
+      row(`Modelo de Texto (${st.text_model || "qwen2.5:7b-instruct"})`, st.text_model_installed, "Escrituras, matrículas complexas e contratos (~4,7 GB)"),
+      row(`Modelo de Visão (${st.vision_model || "qwen2.5vl:7b"})`, st.vision_model_installed, "Leitura de documentos escritos à mão (~6,0 GB)"),
+      row("Google Chrome", st.chrome_installed, "Usado apenas pelos portais pagos com login ou certificado (Chrome Dedicado)"),
+    ].join("");
+  });
+}
+
+function openOllamaDownloadPage() {
+  if (backend && backend.open_external_url) {
+    backend.open_external_url("https://ollama.com/download");
+  }
+}
+
+function downloadOllamaModelsNow() {
+  if (backend && backend.run_ollama_pull_terminal) {
+    backend.run_ollama_pull_terminal(() => {});
+  }
 }
 
 function saveSettingsNow() {

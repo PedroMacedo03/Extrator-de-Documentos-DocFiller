@@ -717,8 +717,84 @@ class DocFillerWebBridge(QObject):
     @Slot()
     def check_ollama_hardware(self):
         self._ollama_worker = _WebOllamaCheckWorker(AppState.OLLAMA_BASE_URL, AppState.OLLAMA_MODEL)
-        self._ollama_worker.status_ready.connect(self.ollama_status_changed.emit)
+        self._ollama_worker.status_ready.connect(self.ollama_status_changed.emit, Qt.ConnectionType.QueuedConnection)
         self._ollama_worker.start()
+
+    @Slot(result=str)
+    def get_local_requirements_status(self) -> str:
+        """Verifica disponibilidade de Ollama, modelos de texto/visão e Google Chrome no Windows."""
+        import shutil
+        import requests as _req
+
+        ollama_exe = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
+        ollama_installed = ollama_exe.is_file() or bool(shutil.which("ollama"))
+
+        installed_models: List[str] = []
+        ollama_running = False
+        try:
+            r = _req.get(f"{AppState.OLLAMA_BASE_URL.rstrip('/')}/api/tags", timeout=2)
+            if r.status_code == 200:
+                ollama_running = True
+                installed_models = [str(m.get("name", "")) for m in r.json().get("models", [])]
+        except Exception:
+            pass
+
+        def _has_model(target: str) -> bool:
+            t = target.lower()
+            prefix = t.split(":")[0]
+            return any(m.lower() == t or m.lower().startswith(prefix + ":") for m in installed_models)
+
+        chrome_candidates = [
+            Path(os.environ.get("PROGRAMFILES", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path(os.environ.get("PROGRAMFILES(X86)", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        ]
+        chrome_installed = any(p.is_file() for p in chrome_candidates) or bool(shutil.which("chrome"))
+
+        return json.dumps(
+            {
+                "ollama_installed": ollama_installed,
+                "ollama_running": ollama_running,
+                "text_model": AppState.OLLAMA_MODEL,
+                "text_model_installed": _has_model(AppState.OLLAMA_MODEL),
+                "vision_model": AppState.OLLAMA_VISION_MODEL,
+                "vision_model_installed": _has_model(AppState.OLLAMA_VISION_MODEL),
+                "chrome_installed": chrome_installed,
+            },
+            ensure_ascii=False,
+        )
+
+    @Slot(str)
+    def open_external_url(self, url: str) -> None:
+        import webbrowser
+        if url and url.startswith(("http://", "https://")):
+            webbrowser.open(url)
+
+    @Slot(result=bool)
+    def run_ollama_pull_terminal(self) -> bool:
+        """Abre um terminal PowerShell visível para baixar os modelos gratuitos do Ollama com barra de progresso."""
+        import shutil
+        import subprocess
+
+        ollama_exe = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
+        exe = str(ollama_exe) if ollama_exe.is_file() else (shutil.which("ollama") or "")
+        if not exe:
+            self.toast_requested.emit("error", "Ollama não encontrado. Instale primeiro pelo botão Baixar Ollama.")
+            return False
+
+        cmd = (
+            f'& "{exe}" pull {AppState.OLLAMA_MODEL}; '
+            f'& "{exe}" pull {AppState.OLLAMA_VISION_MODEL}; '
+            'Write-Host "`nModelos baixados com sucesso! Pode fechar esta janela." -ForegroundColor Green; '
+            'Pause'
+        )
+        try:
+            subprocess.Popen(["powershell", "-NoExit", "-Command", cmd])
+            self.toast_requested.emit("info", "Terminal aberto para baixar os modelos do Ollama")
+            return True
+        except Exception as e:
+            self.toast_requested.emit("error", f"Não foi possível abrir o terminal: {e}")
+            return False
 
     # ──────────────────────────────────────────────────────────────────
     # Automação Web (Motor Duplo: Navegador Embutido + Chrome Dedicado)

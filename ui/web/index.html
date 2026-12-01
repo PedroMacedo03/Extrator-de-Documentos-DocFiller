@@ -710,6 +710,24 @@
           </div>
 
           <div class="settings-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div>
+                <div style="font-size:14px;font-weight:600;">Requisitos Externos Opcionais (IA Local e Chrome Dedicado)</div>
+                <div class="page-subtitle">O instalador já inclui OCR, interface e Navegador Embutido. Os itens abaixo ficam fora do instalador devido ao tamanho (~10,7 GB dos modelos de IA)</div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn" onclick="refreshLocalRequirements()">Atualizar Status</button>
+                <button class="btn" onclick="openOllamaDownloadPage()">Baixar Ollama</button>
+                <button class="btn btn-primary" onclick="downloadOllamaModelsNow()">Baixar Modelos no Ollama</button>
+              </div>
+            </div>
+
+            <div id="local-reqs-list" class="status-banner" style="display:flex;flex-direction:column;gap:6px;font-size:12px;">
+              <div>Verificando componentes locais</div>
+            </div>
+          </div>
+
+          <div class="settings-card">
             <div id="cfg-ocr-title" style="font-size:14px;font-weight:600;">RapidOCR ONNX (Modelo Latino PP-OCRv5)</div>
             <div class="page-subtitle">
               Reconhecimento óptico acelerado localmente preservando acentuação em português e corrigindo páginas digitalizadas em 90 graus, 180 graus ou 270 graus. PDFs digitais usam PyMuPDF direto.
