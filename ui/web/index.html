@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocFiller</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+
+    <!-- Rail de Navegação Minimalista (56px) -->
+    <aside class="nav-rail">
+      <div class="rail-group">
+        <div class="brand-mark" title="DocFiller — Processamento Local">DF</div>
+
+        <button class="rail-btn active" id="nav-sessions" title="Sessões e Documentos" onclick="switchPage('sessions')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
+        </button>
+
+        <button class="rail-btn" id="nav-upload" title="Upload de Documentos (Ctrl+O)" onclick="switchPage('upload')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+        </button>
+
+        <button class="rail-btn" id="nav-automation" title="Automação de Preenchimento Web" onclick="switchPage('automation')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/>
+            <line x1="3" y1="12" x2="21" y2="12"/>
+            <path d="M12 3a14.5 14.5 0 0 1 0 18"/>
+            <path d="M12 3a14.5 14.5 0 0 0 0 18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="rail-group">
+        <button class="rail-btn" id="btn-theme" title="Alternar tema Claro ou Escuro" onclick="toggleTheme()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+            <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
+          </svg>
+        </button>
+
+        <button class="rail-btn" id="nav-settings" title="Configurações Locais" onclick="switchPage('settings')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- =============================================================== -->
+    <!-- PÁGINA 1: SESSÕES E DOCUMENTOS                                  -->
+    <!-- =============================================================== -->
+    <main id="page-sessions" class="page">
+
+      <!-- Gaveta Retrátil de Sessões -->
+      <section id="sessions-drawer" class="sessions-drawer">
+        <div class="drawer-header">
+          <span class="section-kicker">Sessões</span>
+          <button class="btn btn-primary" onclick="promptCreateSession()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            Nova Sessão
+          </button>
+        </div>
+
+        <div class="drawer-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input id="session-search" class="input" type="text" placeholder="Filtrar sessões" oninput="onSearchSessions()" />
+        </div>
+
+        <div id="sessions-list" class="sessions-list"></div>
+
+        <div class="drawer-footer">
+          <button class="btn" style="flex:1" onclick="resumeActiveSession()">Enviar Documentos</button>
+          <button class="btn btn-icon" title="Renomear sessão selecionada" onclick="promptRenameSession()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+            </svg>
+          </button>
+          <button class="btn btn-icon btn-danger" title="Excluir sessão selecionada" onclick="confirmDeleteSession()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+            </svg>
+          </button>
+        </div>
+      </section>
+
+      <!-- Workspace Principal -->
+      <div class="workspace-main">
+        <div class="workspace-topbar">
+          <div class="topbar-left">
+            <button class="btn btn-icon" title="Recolher ou expandir lista de sessões (Ctrl+B)" onclick="toggleDrawer()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/>
+              </svg>
+            </button>
+            <span id="active-session-title" class="topbar-title">Carregando sessões</span>
+            <span id="active-session-pill" class="pill tabular">0 documentos</span>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button id="btn-session-undo" class="btn btn-icon" title="Desfazer última alteração na aba Sessões (Ctrl+Z)" onclick="undoSessionChange()" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 14L4 9l5-5"/>
+                <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>
+              </svg>
+            </button>
+
+            <button class="btn" onclick="resumeActiveSession()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+              Adicionar Documentos
+            </button>
+          </div>
+        </div>
+
+        <div class="workspace-split">
+          <!-- Esquerda: Entidades & Dados -->
+          <section class="entities-pane">
+            <div class="tabs-bar">
+              <div class="segmented">
+                <button id="tab-pessoas" class="seg-btn active" onclick="switchEntityTab('pessoas')">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+                  </svg>
+                  <span id="tab-pessoas-label">Pessoas (0)</span>
+                </button>
+                <button id="tab-imoveis" class="seg-btn" onclick="switchEntityTab('imoveis')">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>
+                  </svg>
+                  <span id="tab-imoveis-label">Imóveis (0)</span>
+                </button>
+                <button id="tab-todos" class="seg-btn" onclick="switchEntityTab('todos')">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
+                  </svg>
+                  <span id="tab-todos-label">Todos os Documentos (0)</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Aba Pessoas -->
+            <div id="view-pessoas" class="entities-scroll">
+              <div>
+                <div class="chips-header">
+                  <span class="section-kicker">Selecione a Pessoa</span>
+                  <div style="display:flex;gap:6px;">
+                    <button class="btn" style="height:24px;padding:0 8px;font-size:11px;" onclick="promptAddPerson()">Nova Pessoa</button>
+                    <button id="btn-person-actions" class="btn hidden" style="height:24px;padding:0 8px;font-size:11px;" onclick="openPersonActionsModal()">Gerenciar</button>
+                  </div>
+                </div>
+                <div id="person-chips" class="chips-wrap"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <span class="section-kicker">Dados Consolidados</span>
+                  <span class="card-hint">Duplo clique copia o valor</span>
+                </div>
+                <div id="person-fields"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <span class="section-kicker">Documentos desta Pessoa</span>
+                  <span id="person-docs-count" class="card-hint tabular">0 documentos</span>
+                </div>
+                <div id="person-docs"></div>
+              </div>
+            </div>
+
+            <!-- Aba Imóveis -->
+            <div id="view-imoveis" class="entities-scroll hidden">
+              <div>
+                <div class="chips-header">
+                  <span class="section-kicker">Selecione o Imóvel</span>
+                  <button id="btn-property-actions" class="btn hidden" style="height:24px;padding:0 8px;font-size:11px;" onclick="openPropertyActionsModal()">Gerenciar</button>
+                </div>
+                <div id="property-chips" class="chips-wrap"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <span class="section-kicker">Dados do Imóvel</span>
+                  <span class="card-hint">Duplo clique copia o valor</span>
+                </div>
+                <div id="property-fields"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <span class="section-kicker">Documentos deste Imóvel</span>
+                  <span id="property-docs-count" class="card-hint tabular">0 documentos</span>
+                </div>
+                <div id="property-docs"></div>
+              </div>
+            </div>
+
+            <!-- Aba Todos os Documentos -->
+            <div id="view-todos" class="entities-scroll hidden">
+              <div class="card">
+                <div class="card-header">
+                  <span class="section-kicker">Todos os Documentos Anexados</span>
+                  <span id="all-docs-count" class="card-hint tabular">0 documentos</span>
+                </div>
+                <div id="all-docs-list"></div>
+              </div>
+            </div>
+
+            <div class="entities-footer tabular">
+              <span id="footer-created">Criação: Não informado</span>
+              <span id="footer-updated">Última alteração: Não informado</span>
+            </div>
+          </section>
+
+          <!-- Direita: Prévia Ampla do Documento -->
+          <section class="preview-pane">
+            <div class="preview-toolbar">
+              <div class="preview-file-info">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
+                </svg>
+                <span id="preview-filename" class="preview-filename">Nenhum documento selecionado</span>
+              </div>
+
+              <div class="preview-controls">
+                <div class="zoom-group">
+                  <button title="Diminuir zoom" onclick="changeZoom(-0.2)">-</button>
+                  <span id="preview-zoom" class="zoom-val tabular">100%</span>
+                  <button title="Aumentar zoom" onclick="changeZoom(0.2)">+</button>
+                </div>
+
+                <button id="btn-prev-page" class="btn btn-icon" style="height:28px;width:28px;" title="Página anterior" onclick="changePage(-1)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+                </button>
+                <span id="preview-pages" class="card-hint tabular" style="padding:0 4px;">Página 0 de 0</span>
+                <button id="btn-next-page" class="btn btn-icon" style="height:28px;width:28px;" title="Próxima página" onclick="changePage(1)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+
+                <button id="btn-open-external" class="btn" style="height:28px;" onclick="openCurrentExternal()">Abrir no Windows</button>
+              </div>
+            </div>
+
+            <div id="preview-canvas" class="preview-canvas">
+              <div class="empty-state">Selecione um documento à esquerda para visualizar a prévia</div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <!-- =============================================================== -->
+    <!-- PÁGINA 2: UPLOAD DE DOCUMENTOS (EXPLORADOR INTEGRADO + PRÉVIA)  -->
+    <!-- =============================================================== -->
+    <main id="page-upload" class="page hidden">
+      <div class="upload-workspace">
+
+        <!-- Cabeçalho Superior Unificado -->
+        <div class="upload-topbar">
+          <div class="upload-topbar-left">
+            <span class="topbar-title">Upload de Documentos</span>
+            <span class="pill">Clique para prévia rápida — Duplo clique envia para fila</span>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;">
+            <label class="auto-check-label" title="Lê documentos escritos à mão e rascunhos diretamente pela imagem usando Ollama Vision (qwen2.5vl:7b)">
+              <input id="upload-force-vision" type="checkbox" />
+              <span>Modo Manuscrito (Visão)</span>
+            </label>
+            <span style="font-size:12px;color:var(--fg-muted);">Sessão de destino</span>
+            <select id="upload-session-select" class="select" style="min-width:210px;"></select>
+            <button class="btn" onclick="promptCreateSession(true)">Nova Sessão</button>
+          </div>
+        </div>
+
+        <!-- Split Principal: Explorador à Esquerda | Upload + Prévia Rápida + Fila à Direita -->
+        <div class="upload-split">
+
+          <!-- ESQUERDA: Explorador de Arquivos do Windows Integrado -->
+          <section class="explorer-pane">
+            <!-- Atalhos Rápidos e Pastas Fixadas -->
+            <div class="explorer-shortcuts-bar">
+              <div id="explorer-shortcuts" class="explorer-chips"></div>
+              <div style="display:flex;gap:6px;flex-shrink:0;">
+                <button id="btn-pin-folder" class="btn" style="height:26px;font-size:11px;" onclick="togglePinCurrentFolder()">Fixar Pasta</button>
+                <button class="btn" style="height:26px;font-size:11px;" onclick="openCurrentFolderInWindows()">Abrir no Windows</button>
+              </div>
+            </div>
+
+            <!-- Navegação, Breadcrumbs e Filtro -->
+            <div class="explorer-nav-bar">
+              <button id="btn-exp-up" class="btn btn-icon" title="Subir para pasta anterior" onclick="explorerGoUp()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+                  <polyline points="15 18 9 12 15 6"/>
+                </svg>
+              </button>
+              <button class="btn btn-icon" title="Atualizar lista de arquivos" onclick="refreshExplorer()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <polyline points="23 4 23 10 17 10"/>
+                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                </svg>
+              </button>
+              <div id="explorer-breadcrumbs" class="explorer-breadcrumbs"></div>
+            </div>
+
+            <div class="explorer-filter-bar">
+              <input id="explorer-search" class="input" type="text" placeholder="Filtrar arquivos ou pastas neste diretório" oninput="onExplorerFilterInput()" />
+              <select id="explorer-sort" class="select" style="width:155px;flex-shrink:0;" onchange="refreshExplorer()">
+                <option value="recent">Mais recentes</option>
+                <option value="name">Ordem alfabética</option>
+              </select>
+            </div>
+
+            <!-- Lista de Pastas e Arquivos -->
+            <div id="explorer-list" class="explorer-list">
+              <div class="empty-state">Carregando pastas do computador</div>
+            </div>
+
+            <!-- Rodapé de Ação em Lote -->
+            <div class="explorer-footer">
+              <span id="explorer-sel-count" class="tabular">Nenhum arquivo selecionado</span>
+              <div style="display:flex;gap:8px;">
+                <button id="btn-exp-clear" class="btn" style="height:28px;" onclick="clearExplorerSelection()" disabled>Limpar Seleção</button>
+                <button id="btn-exp-send" class="btn btn-primary" style="height:28px;" onclick="sendSelectedExplorerFiles()" disabled>Enviar Selecionados para Fila</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- DIREITA: Prévia Rápida + Dropzone Compacta + Fila de Agentes -->
+          <section class="upload-right-pane">
+
+            <!-- Prévia Rápida (aparece ao clicar em qualquer documento no explorador) -->
+            <div id="quick-preview-card" class="quick-preview-card hidden">
+              <div class="quick-preview-head">
+                <div style="min-width:0;flex:1;">
+                  <div id="qp-filename" class="quick-preview-title"></div>
+                  <div id="qp-meta" class="quick-preview-meta"></div>
+                </div>
+                <div style="display:flex;gap:6px;flex-shrink:0;">
+                  <button class="btn btn-primary" style="height:28px;" onclick="sendQuickPreviewFile()">Enviar para Fila</button>
+                  <button class="btn" style="height:28px;" onclick="closeQuickPreview()">Fechar Prévia</button>
+                </div>
+              </div>
+              <div id="qp-canvas" class="quick-preview-canvas"></div>
+            </div>
+
+            <!-- Zona de Upload Compacta (Arrastar do Explorador ou do Windows) -->
+            <div id="dropzone" class="dropzone dropzone-compact" onclick="pickUploadFiles()" ondragover="onExplorerDragOver(event)" ondragleave="onExplorerDragLeave(event)" ondrop="onExplorerDrop(event)">
+              <div style="display:flex;align-items:center;gap:14px;text-align:left;width:100%;">
+                <div class="dropzone-icon" style="margin-bottom:0;width:42px;height:42px;flex-shrink:0;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+                  </svg>
+                </div>
+                <div style="flex:1;min-width:0;">
+                  <div style="font-size:13.5px;font-weight:600;">Arraste arquivos do explorador ao lado ou do Windows</div>
+                  <div class="page-subtitle" style="margin-top:2px;">PDF, PNG, JPG, JPEG, WEBP e TIFF — multi-documentos são separados automaticamente</div>
+                </div>
+                <button class="btn" style="flex-shrink:0;" onclick="event.stopPropagation(); pickUploadFiles()">
+                  Janela do Windows
+                </button>
+              </div>
+            </div>
+
+            <!-- Fila de Processamento Local -->
+            <div class="upload-queue-section">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+                <span class="section-kicker">Fila de Processamento</span>
+                <button class="btn" style="height:26px;font-size:11px;" onclick="clearUploadQueue()">Limpar fila</button>
+              </div>
+              <div id="upload-queue" class="queue-list"></div>
+            </div>
+
+          </section>
+
+        </div>
+      </div>
+    </main>
+
+    <!-- =============================================================== -->
+    <!-- PÁGINA 3: AUTOMAÇÃO DE PREENCHIMENTO WEB                        -->
+    <!-- =============================================================== -->
+    <main id="page-automation" class="page hidden">
+      <div class="auto-scroll">
+        <div class="auto-container">
+
+          <div class="auto-header">
+            <div>
+              <h1 class="page-title">Automação de Preenchimento Web</h1>
+              <div class="page-subtitle">Navegador Embutido para portais abertos e Chrome Dedicado para portais com login ou certificado</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span id="auto-engine-badge" class="pill">Nenhum navegador ativo</span>
+              <button class="btn" onclick="scanCurrentAutomationPage(true)">Analisar Página Atual</button>
+              <button id="btn-fill-top" class="btn btn-primary" onclick="executeAutomationFillNow()" disabled>Preencher Agora</button>
+            </div>
+          </div>
+
+          <!-- Banner de Pausa para CAPTCHA / Login -->
+          <div id="auto-pause-banner" class="auto-pause-banner hidden">
+            <div>
+              <div class="auto-pause-title">Intervenção Manual Necessária</div>
+              <div id="auto-pause-reason" class="auto-pause-reason">Resolva a verificação no navegador e clique em Retomar Preenchimento.</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-shrink:0;">
+              <button class="btn btn-primary" onclick="resumeAutomationFill()">Retomar Preenchimento</button>
+              <button class="btn" onclick="cancelAutomationPause()">Cancelar</button>
+            </div>
+          </div>
+
+          <!-- Passo 1: Dados da Sessão -->
+          <div class="auto-card">
+            <div class="auto-card-head">
+              <span class="section-kicker">1. Origem dos Dados</span>
+              <span id="auto-payload-count" class="pill tabular">0 campos prontos</span>
+            </div>
+            <div class="auto-grid-3">
+              <div class="field-group">
+                <label for="auto-session-select">Sessão</label>
+                <select id="auto-session-select" class="select" onchange="onAutoSessionChange()"></select>
+              </div>
+              <div class="field-group">
+                <label for="auto-person-select">Pessoa</label>
+                <select id="auto-person-select" class="select" onchange="refreshAutoPayload()"></select>
+              </div>
+              <div class="field-group">
+                <label for="auto-property-select">Imóvel (opcional)</label>
+                <select id="auto-property-select" class="select" onchange="refreshAutoPayload()"></select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Passo 2: Certidões Gratuitas -->
+          <div class="auto-card">
+            <div class="auto-card-head">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="section-kicker">2. Certidões Gratuitas</span>
+                <span id="auto-free-count" class="pill tabular">0 portais</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn" style="height:26px;font-size:11px;" onclick="selectProfilesByFilter('gratuito', 'all')">Selecionar Todos</button>
+                <button class="btn" style="height:26px;font-size:11px;" onclick="selectProfilesByFilter('gratuito', 'imovel')">Apenas Imóveis</button>
+                <button class="btn" style="height:26px;font-size:11px;" onclick="selectProfilesByFilter('gratuito', 'pessoa')">Apenas Pessoas Físicas</button>
+                <button class="btn" style="height:26px;font-size:11px;" onclick="deselectProfilesByBilling('gratuito')">Desmarcar</button>
+              </div>
+            </div>
+
+            <div class="auto-scope-group">
+              <div class="auto-scope-label">De Imóveis</div>
+              <div id="auto-free-imovel-grid" class="auto-profiles-grid"></div>
+            </div>
+            <div class="auto-scope-group">
+              <div class="auto-scope-label">De Pessoas Físicas</div>
+              <div id="auto-free-pessoa-grid" class="auto-profiles-grid"></div>
+            </div>
+
+            <!-- Painel Especial: Múltiplas Certidões e Comarcas do Portal Extrajudicial (TJRJ) -->
+            <div class="tjrj-panel">
+              <div class="auto-card-head">
+                <div>
+                  <div style="font-size:12.5px;font-weight:600;color:var(--fg);">Portal Extrajudicial (TJRJ) — Seleção de Certidões e Comarca</div>
+                  <div class="page-subtitle" style="margin:0;">Escolha a comarca e marque todas as certidões do TJRJ que deseja incluir nesta sessão</div>
+                </div>
+                <button class="btn btn-primary" style="height:28px;" onclick="addTjrjSubCertsToQueue()">Adicionar à Fila</button>
+              </div>
+
+              <div class="tjrj-controls">
+                <div class="field-group" style="min-width:200px;flex:1;">
+                  <label for="tjrj-comarca-select">Comarca</label>
+                  <select id="tjrj-comarca-select" class="select" onchange="onTjrjComarcaChange()">
+                    <option value="Capital">Capital (Rio de Janeiro)</option>
+                    <option value="Niterói">Niterói</option>
+                    <option value="Campos dos Goytacazes">Campos dos Goytacazes</option>
+                    <option value="Duque de Caxias">Duque de Caxias</option>
+                    <option value="Nova Iguaçu">Nova Iguaçu</option>
+                    <option value="São Gonçalo">São Gonçalo</option>
+                    <option value="Petrópolis">Petrópolis</option>
+                    <option value="Volta Redonda">Volta Redonda</option>
+                    <option value="Cabo Frio">Cabo Frio</option>
+                    <option value="Macaé">Macaé</option>
+                    <option value="__outra__">Outra comarca (digitar)</option>
+                  </select>
+                </div>
+
+                <div id="tjrj-comarca-custom-wrap" class="field-group hidden" style="min-width:190px;flex:1;">
+                  <label for="tjrj-comarca-custom">Nome da Comarca</label>
+                  <input id="tjrj-comarca-custom" class="input" type="text" placeholder="Digite a comarca do RJ" />
+                </div>
+              </div>
+
+              <div class="tjrj-certs-row">
+                <label class="auto-check-label">
+                  <input type="checkbox" class="tjrj-cert-chk" value="Cível" checked />
+                  <span>Cível (Pessoa Física)</span>
+                </label>
+                <label class="auto-check-label">
+                  <input type="checkbox" class="tjrj-cert-chk" value="Fazendária no Nome" />
+                  <span>Fazendária no Nome</span>
+                </label>
+                <label class="auto-check-label">
+                  <input type="checkbox" class="tjrj-cert-chk" value="Fazendária do Espólio" />
+                  <span>Fazendária do Espólio (Inventário)</span>
+                </label>
+                <label class="auto-check-label">
+                  <input type="checkbox" class="tjrj-cert-chk" value="Fazendária do Imóvel" />
+                  <span>Fazendária do Imóvel</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Passo 3: Certidões Pagas (Nova Divisão) -->
+          <div class="auto-card">
+            <div class="auto-card-head">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="section-kicker">3. Certidões Pagas</span>
+                <span id="auto-paid-count" class="pill tabular">0 portais</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn" style="height:26px;font-size:11px;" onclick="selectProfilesByFilter('pago', 'all')">Selecionar Todos</button>
+                <button class="btn" style="height:26px;font-size:11px;" onclick="selectProfilesByFilter('pago', 'imovel')">Apenas Imóveis</button>
+                <button class="btn" style="height:26px;font-size:11px;" onclick="selectProfilesByFilter('pago', 'pessoa')">Apenas Pessoas Físicas</button>
+                <button class="btn" style="height:26px;font-size:11px;" onclick="deselectProfilesByBilling('pago')">Desmarcar</button>
+              </div>
+            </div>
+
+            <div class="auto-scope-group">
+              <div class="auto-scope-label">De Imóveis</div>
+              <div id="auto-paid-imovel-grid" class="auto-profiles-grid"></div>
+            </div>
+            <div class="auto-scope-group">
+              <div class="auto-scope-label">De Pessoas Físicas</div>
+              <div id="auto-paid-pessoa-grid" class="auto-profiles-grid"></div>
+            </div>
+
+            <div class="auto-url-bar" style="margin-top:4px;padding-top:10px;border-top:1px solid var(--border);">
+              <input id="auto-url-input" class="input" type="text" placeholder="Ou digite o endereço livre de outra prefeitura ou portal" />
+              <select id="auto-engine-select" class="select" style="width:210px;flex-shrink:0;">
+                <option value="embedded">Navegador Embutido</option>
+                <option value="chrome">Chrome Dedicado (Login / Certificado)</option>
+              </select>
+              <button class="btn" onclick="openCustomAutomationUrl()">Abrir Endereço</button>
+            </div>
+          </div>
+
+          <!-- Barra de Fila de Requisição de Certidões (Sites Selecionados) -->
+          <div id="auto-queue-card" class="auto-card auto-queue-card">
+            <div class="auto-card-head">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="section-kicker">Fila de Requisição de Certidões</span>
+                <span id="auto-selected-pill" class="pill tabular">Nenhum portal selecionado</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button id="btn-queue-start" class="btn btn-primary" onclick="startSelectedSitesQueue()" disabled>Iniciar Fila Selecionada</button>
+                <button id="btn-queue-prev" class="btn" onclick="stepSelectedSitesQueue(-1)" disabled>Portal Anterior</button>
+                <button id="btn-queue-next" class="btn" onclick="completeAndNextSite()" disabled>Concluir e Próximo</button>
+                <button id="btn-queue-clear" class="btn" onclick="clearSelectedSites()" disabled>Limpar Seleção</button>
+              </div>
+            </div>
+            <div id="auto-queue-chips" class="auto-queue-chips">
+              <span class="page-subtitle" style="margin:0;">Marque os portais desejados acima para montar sua sessão de solicitação de certidões.</span>
+            </div>
+          </div>
+
+          <!-- Passo 4: Inspetor Inteligente e Tabela de Mapeamento -->
+          <div class="auto-card">
+            <div class="auto-card-head">
+              <span class="section-kicker">4. Inspetor Inteligente de Página</span>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <label class="auto-check-label">
+                  <input id="auto-use-ollama" type="checkbox" />
+                  <span>Usar Ollama para campos ambíguos</span>
+                </label>
+                <button class="btn" onclick="scanCurrentAutomationPage()">Analisar Página Atual</button>
+                <button id="btn-save-profile" class="btn" onclick="promptSaveCurrentProfile()" disabled>Salvar como Perfil</button>
+                <button id="btn-fill-now" class="btn btn-primary" onclick="executeAutomationFillNow()" disabled>Preencher Campos Agora</button>
+              </div>
+            </div>
+
+            <div id="auto-scan-meta" class="page-subtitle" style="margin-top:0;">
+              Abra o site desejado, navegue até o formulário e clique em Analisar Página Atual.
+            </div>
+
+            <div id="auto-mapping-wrap" class="auto-mapping-wrap hidden">
+              <table class="auto-table">
+                <thead>
+                  <tr>
+                    <th style="width:36px;">Ativo</th>
+                    <th>Campo na Página</th>
+                    <th style="width:230px;">Dado da Sessão</th>
+                    <th>Valor a Preencher</th>
+                  </tr>
+                </thead>
+                <tbody id="auto-mapping-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Passo 4: Registro de Execução -->
+          <div class="auto-card">
+            <div class="auto-card-head">
+              <span class="section-kicker">Registro de Execução</span>
+              <button class="btn" onclick="clearAutoLogs()">Limpar Registro</button>
+            </div>
+            <div id="auto-logs-list" class="auto-logs-list">
+              <div class="auto-log-empty">Nenhuma ação executada nesta sessão.</div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </main>
+
+    <!-- =============================================================== -->
+    <!-- PÁGINA 4: CONFIGURAÇÕES LOCAIS                                  -->
+    <!-- =============================================================== -->
+    <main id="page-settings" class="page hidden">
+      <div class="centered-page">
+        <div class="centered-inner" style="max-width:780px;">
+          <div>
+            <div class="page-title">Configurações Locais</div>
+            <div class="page-subtitle">Processamento 100% offline sem chaves de API ou envio de dados para a nuvem</div>
+          </div>
+
+          <div class="settings-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+              <div>
+                <div style="font-size:14px;font-weight:600;">Agente Cognitivo Local (Ollama)</div>
+                <div class="page-subtitle">Troca automática entre placa de vídeo NVIDIA CUDA e processador AMD Ryzen</div>
+              </div>
+              <button id="btn-check-ollama" class="btn btn-primary" onclick="checkOllamaHardware()">Verificar Conexão e Hardware</button>
+            </div>
+
+            <div class="field-group">
+              <label for="cfg-ollama-url">Endereço do Servidor Local</label>
+              <input id="cfg-ollama-url" class="input" type="text" onchange="saveSettingsNow()" />
+            </div>
+
+            <div class="form-grid">
+              <div class="field-group">
+                <label for="cfg-ollama-model">Modelo Gratuito Selecionado</label>
+                <select id="cfg-ollama-model" class="select" onchange="saveSettingsNow()">
+                  <option value="qwen2.5:7b-instruct">qwen2.5:7b-instruct (Padrão Geral — CPU ou GPU)</option>
+                  <option value="qwen2.5:14b-instruct">qwen2.5:14b-instruct (Alta Densidade — GPU 12 GB)</option>
+                  <option value="qwen3:8b">qwen3:8b (Modo Raciocínio Desativado)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="cfg-routing-mode">Estratégia de Roteamento</label>
+                <select id="cfg-routing-mode" class="select" onchange="saveSettingsNow()">
+                  <option value="hybrid">Híbrido Inteligente (Recomendado)</option>
+                  <option value="always_llm">Sempre Usar Agente Ollama</option>
+                  <option value="deterministic_only">Somente Agentes Determinísticos</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="status-banner">
+              <div id="ollama-hw-title" style="font-size:12.5px;font-weight:600;">Status do Servidor Ollama: Não Verificado</div>
+              <div id="ollama-hw-body" style="font-size:11.5px;color:var(--fg-muted);">Clique em Verificar Conexão e Hardware para consultar /api/tags e /api/ps</div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+              <div>
+                <div style="font-size:14px;font-weight:600;">Dados do Requerente (Suas Informações)</div>
+                <div class="page-subtitle">Usados automaticamente em portais que exigem identificação do requerente ou e-mail para envio de certidões (2º Ofício, TJRJ, PGE RJ)</div>
+              </div>
+              <button class="btn btn-primary" onclick="saveRequesterSettingsNow()">Salvar Dados</button>
+            </div>
+
+            <div class="form-grid">
+              <div class="field-group">
+                <label for="cfg-req-name">Seu Nome Completo</label>
+                <input id="cfg-req-name" class="input" type="text" placeholder="Nome do requerente" />
+              </div>
+              <div class="field-group">
+                <label for="cfg-req-cpf">Seu CPF</label>
+                <input id="cfg-req-cpf" class="input" type="text" placeholder="000.000.000-00" />
+              </div>
+            </div>
+
+            <div class="form-grid">
+              <div class="field-group">
+                <label for="cfg-req-email">E-mail para Recebimento de Certidões</label>
+                <input id="cfg-req-email" class="input" type="email" placeholder="seuemail@dominio.com.br" />
+              </div>
+              <div class="field-group">
+                <label for="cfg-req-phone">Telefone / Celular</label>
+                <input id="cfg-req-phone" class="input" type="text" placeholder="(21) 99999-9999" />
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div id="cfg-ocr-title" style="font-size:14px;font-weight:600;">RapidOCR ONNX (Modelo Latino PP-OCRv5)</div>
+            <div class="page-subtitle">
+              Reconhecimento óptico acelerado localmente preservando acentuação em português e corrigindo páginas digitalizadas em 90 graus, 180 graus ou 270 graus. PDFs digitais usam PyMuPDF direto.
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div style="font-size:14px;font-weight:600;">Privacidade Absoluta (Arquitetura 100% Offline)</div>
+            <div class="page-subtitle">
+              Nenhum arquivo, texto ou dado pessoal sai do seu computador. Todo o processamento ocorre exclusivamente na memória local.
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Modal Customizado Minimalista -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal()">
+    <div class="modal-box">
+      <div id="modal-title" class="modal-title"></div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-actions" class="modal-actions"></div>
+    </div>
+  </div>
+
+  <!-- Toast Discreto -->
+  <div id="toast" class="toast hidden">
+    <span id="toast-dot" class="dot dot-success"></span>
+    <span id="toast-msg"></span>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

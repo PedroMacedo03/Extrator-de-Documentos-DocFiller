@@ -1,235 +1,338 @@
 """
-DocFiller — Página de Configurações
-===================================
-Página para o usuário preencher chaves de API (sempre que iniciar o app,
-por segurança) e ajustar configurações locais (Caminho do Tesseract).
+DocFiller v2.0 — Página de Configurações (Estilo Minimalista Linear / Raycast)
+==============================================================================
+Gerencia o backend local do Ollama (CPU <-> GPU RTX 2060), seleção de modelos
+gratuitos (7B / 8B / 14B), estratégia de roteamento e diagnóstico do RapidOCR.
+Zero emojis, zero abreviações, zero reticências.
 """
 
-from pathlib import Path
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QSpacerItem, QSizePolicy
+from PySide6.QtCore import Qt, QThread, Signal, QSize
+from PySide6.QtWidgets import (
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QScrollArea, QVBoxLayout, QWidget
+)
 
-try:
-    from qfluentwidgets import (TitleLabel, SubtitleLabel, BodyLabel, 
-                                PasswordLineEdit, LineEdit,  # [Opus - v1.0 Prep]: Removed SwitchButton (Selenium disabled)
-                                PrimaryPushButton, PushButton, InfoBar, InfoBarPosition)
-    from .state_gemini import AppState
-except ImportError:
-    pass
+from qfluentwidgets import ComboBox, InfoBar, InfoBarPosition
+
+from .state_gemini import AppState
+from core.agents.ollama_agent import check_ollama_status, OllamaStatusInfo
+from core.ocr_local_gemini import get_rapidocr_engine
+from ui.theme_minimal import tokens, svg_icon, svg_pixmap, minimal_scrollbar_qss
+
+
+class OllamaCheckWorker(QThread):
+    result_ready = Signal(object)
+
+    def __init__(self, base_url: str, target_model: str, warm_up: bool = True):
+        super().__init__()
+        self.base_url = base_url
+        self.target_model = target_model
+        self.warm_up = warm_up
+
+    def run(self):
+        info = check_ollama_status(
+            base_url=self.base_url,
+            target_model=self.target_model,
+            warm_up=self.warm_up,
+        )
+        self.result_ready.emit(info)
+
 
 class SettingsPage(QWidget):
+    _MODEL_PRESETS = [
+        ("qwen2.5:7b-instruct", "qwen2.5:7b-instruct (Padrão Geral — CPU Ryzen ou GPU RTX 2060)"),
+        ("qwen2.5:14b-instruct", "qwen2.5:14b-instruct (Alta Densidade Jurídica — Recomendado com GPU 12 GB)"),
+        ("qwen3:8b", "qwen3:8b (Alternativo — Modo Raciocínio Desativado Automaticamente)"),
+    ]
+
+    _ROUTING_MODES = [
+        ("hybrid", "Híbrido Inteligente (Atalho Determinístico nos 7 Tipos Fechados e Ollama nos 13 Tipos de Prosa)"),
+        ("always_llm", "Sempre Usar Agente Ollama (Todos os Documentos Passam pelo Modelo Local)"),
+        ("deterministic_only", "Somente Agentes Determinísticos (Sem Chamar o Ollama — Instantâneo)"),
+    ]
+
     def __init__(self, parent=None):
         super().__init__(parent=parent)
         self.setObjectName("SettingsPage")
-        
-        # Layout Principal
-        self.vBoxLayout = QVBoxLayout(self)
-        self.vBoxLayout.setContentsMargins(40, 40, 40, 40)
-        self.vBoxLayout.setSpacing(20)
-        
-        # Título
-        self.titleLabel = TitleLabel("Configurações do DocFiller", self)
-        self.vBoxLayout.addWidget(self.titleLabel)
-        
-        # --- SEÇÃO GEMINI API ---
-        self.apiLabel = SubtitleLabel("Gemini API (Google)", self)
-        self.vBoxLayout.addWidget(self.apiLabel)
-        
-        # [Opus - v1.0 Prep]: Updated label — key is now persisted to settings.json
-        self.apiDescLabel = BodyLabel("Insira sua chave da API. A chave será gravada localmente de forma segura.", self)
-        self.vBoxLayout.addWidget(self.apiDescLabel)
-        
-        # Campo de Senha para API Key
-        self.apiInput = PasswordLineEdit(self)
-        self.apiInput.setPlaceholderText("Cole sua Gemini API Key aqui")
-        self.apiInput.setClearButtonEnabled(True)
-        # [LEGACY]: Campo iniciava vazio, forçando colar a cada teste
-        # [GEMINI - CORREÇÃO H7]: Preenche com a chave salva em memória se houver
-        if AppState.GEMINI_API_KEY:
-            self.apiInput.setText(AppState.GEMINI_API_KEY)
-        self.apiInput.textChanged.connect(self.update_api_key)
-        self.vBoxLayout.addWidget(self.apiInput)
-        
-        # Botão para gerar a Chave
-        self.btnGetApiKey = PushButton("Pegar minha API Key no Google AI Studio", self)
-        self.btnGetApiKey.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://aistudio.google.com/app/apikey")))
-        self.vBoxLayout.addWidget(self.btnGetApiKey)
-        
-        # [Opus - v1.0 Prep]: Cartão informativo de Privacidade & LGPD
-        from qfluentwidgets import SimpleCardWidget
-        self.lgpdCard = SimpleCardWidget(self)
-        lgpdLayout = QVBoxLayout(self.lgpdCard)
-        lgpdLayout.setContentsMargins(16, 12, 16, 12)
-        lgpdLayout.setSpacing(6)
-        lgpdTitle = SubtitleLabel("🛡️ Privacidade e Conformidade LGPD", self.lgpdCard)
-        lgpdText = BodyLabel(
-            "O DocFiller executa anonimização local estrita antes de qualquer envio à nuvem. "
-            "Seus dados pessoais (nomes, CPFs, RGs, registros) são previamente mascarados por tokens "
-            "sintéticos (ex: [NOME_001], [CPF_001]). O modelo Gemini recebe apenas dados anonimizados, "
-            "e a restauração dos dados reais é realizada exclusivamente na memória local do seu computador.",
-            self.lgpdCard
+        self._check_worker = None
+        self._init_ui()
+
+    def _init_ui(self):
+        t = tokens()
+        self.setStyleSheet(f"QWidget#SettingsPage {{ background: {t['bg']}; }}" + minimal_scrollbar_qss())
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        container = QWidget()
+        container.setStyleSheet("background: transparent;")
+        container.setMaximumWidth(860)
+
+        center_lay = QHBoxLayout()
+        center_lay.setContentsMargins(36, 28, 36, 28)
+        center_lay.addStretch(1)
+        center_lay.addWidget(container, 10)
+        center_lay.addStretch(1)
+
+        wrapper = QWidget()
+        wrapper.setStyleSheet("background: transparent;")
+        wrapper.setLayout(center_lay)
+
+        lay = QVBoxLayout(container)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(18)
+
+        # Cabeçalho
+        lbl_title = QLabel("Configurações Locais", container)
+        lbl_title.setStyleSheet(f"font-size: 20px; font-weight: 700; color: {t['fg']};")
+        lay.addWidget(lbl_title)
+
+        lbl_sub = QLabel("Processamento 100% offline sem chaves de API ou envio de dados para a nuvem", container)
+        lbl_sub.setStyleSheet(f"font-size: 12px; color: {t['fg_muted']};")
+        lay.addWidget(lbl_sub)
+
+        # Cartão 1: Ollama Local
+        ollama_card = self._make_card(container)
+        oc = QVBoxLayout(ollama_card)
+        oc.setContentsMargins(18, 16, 18, 16)
+        oc.setSpacing(12)
+
+        oc_head = QHBoxLayout()
+        ico_cpu = QLabel(ollama_card)
+        ico_cpu.setPixmap(svg_pixmap("cpu", t["primary"], 18))
+        oc_head.addWidget(ico_cpu)
+        lbl_oc = QLabel("Agente Cognitivo Local (Ollama)", ollama_card)
+        lbl_oc.setStyleSheet(f"font-size: 14px; font-weight: 600; color: {t['fg']};")
+        oc_head.addWidget(lbl_oc)
+        oc_head.addStretch(1)
+        oc.addLayout(oc_head)
+
+        lbl_url = QLabel("Endereço do Servidor Local", ollama_card)
+        lbl_url.setStyleSheet(f"font-size: 12px; color: {t['fg_muted']};")
+        oc.addWidget(lbl_url)
+
+        self.ollamaUrlInput = QLineEdit(ollama_card)
+        self.ollamaUrlInput.setText(AppState.OLLAMA_BASE_URL)
+        self.ollamaUrlInput.setPlaceholderText("http://127.0.0.1:11434")
+        self.ollamaUrlInput.setFixedHeight(34)
+        self.ollamaUrlInput.setStyleSheet(
+            f"QLineEdit {{ background: {t['bg']}; color: {t['fg']}; border: 1px solid {t['border']}; "
+            f"border-radius: 6px; padding: 0 10px; font-size: 12px; }}"
+            f"QLineEdit:focus {{ border-color: {t['primary']}; }}"
         )
-        lgpdText.setWordWrap(True)
-        lgpdLayout.addWidget(lgpdTitle)
-        lgpdLayout.addWidget(lgpdText)
-        self.vBoxLayout.addWidget(self.lgpdCard)
-        
-        # Seletor de Modelo
-        self.vBoxLayout.addSpacing(10)
-        self.modelLabel = BodyLabel("Modelo de IA (Gemini):", self)
-        self.vBoxLayout.addWidget(self.modelLabel)
-        
-        from qfluentwidgets import ComboBox
-        self.modelCombo = ComboBox(self)
-        self.modelCombo.addItems([
-            "gemini-3.8-flash (Recomendado — Alta Precisão & Inteligência)",
-            "gemini-3.5-flash (Intermediário)",
-            "gemini-3.5-flash-lite (Econômico — Ultra Rápido)",
-            "gemini-2.5-flash (Estável)"
-        ])
-        # Define gemini-3.8-flash como o padrão selecionado
-        self.modelCombo.setCurrentIndex(0)
-        self.modelCombo.currentTextChanged.connect(self.update_model)
-        self.vBoxLayout.addWidget(self.modelCombo)
-        
-        # --- SEÇÃO OCR ---
-        self.vBoxLayout.addSpacing(20)
-        self.ocrLabel = SubtitleLabel("Reconhecimento Óptico de Caracteres (Tesseract OCR)", self)
-        self.vBoxLayout.addWidget(self.ocrLabel)
+        self.ollamaUrlInput.textChanged.connect(self.update_ollama_url)
+        oc.addWidget(self.ollamaUrlInput)
 
-        from qfluentwidgets import SimpleCardWidget
-        from core.paths import is_bundled_tesseract
+        lbl_mod = QLabel("Modelo Gratuito Selecionado", ollama_card)
+        lbl_mod.setStyleSheet(f"font-size: 12px; color: {t['fg_muted']};")
+        oc.addWidget(lbl_mod)
 
-        self.ocrCard = SimpleCardWidget(self)
-        ocrCardLayout = QVBoxLayout(self.ocrCard)
-        ocrCardLayout.setContentsMargins(16, 12, 16, 12)
-        ocrCardLayout.setSpacing(6)
+        mod_row = QHBoxLayout()
+        mod_row.setSpacing(10)
+        self.modelCombo = ComboBox(ollama_card)
+        self.modelCombo.setFixedHeight(34)
+        for model_id, display in self._MODEL_PRESETS:
+            self.modelCombo.addItem(display, userData=model_id)
+        cur_idx = -1
+        for idx, (model_id, _) in enumerate(self._MODEL_PRESETS):
+            if model_id == AppState.OLLAMA_MODEL:
+                cur_idx = idx
+                break
+        if cur_idx == -1 and AppState.OLLAMA_MODEL:
+            self.modelCombo.addItem(AppState.OLLAMA_MODEL, userData=AppState.OLLAMA_MODEL)
+            cur_idx = self.modelCombo.count() - 1
+        self.modelCombo.setCurrentIndex(max(0, cur_idx))
+        self.modelCombo.currentIndexChanged.connect(self.update_ollama_model)
+        mod_row.addWidget(self.modelCombo, 1)
 
-        self.ocrStatusLabel = SubtitleLabel("✅ Motor de OCR Integrado ao Pacote", self.ocrCard)
-        self.ocrDescLabel = BodyLabel(
-            "O Tesseract OCR já vem embutido nesta versão do DocFiller com suporte aos idiomas "
-            "Português e Inglês. Nenhuma instalação ou configuração adicional no Windows é necessária.",
-            self.ocrCard
+        self.btnTestOllama = QPushButton("Verificar Conexão e Hardware", ollama_card)
+        self.btnTestOllama.setIcon(svg_icon("refresh", t["primary_fg"], 14))
+        self.btnTestOllama.setIconSize(QSize(14, 14))
+        self.btnTestOllama.setFixedHeight(34)
+        self.btnTestOllama.setCursor(Qt.PointingHandCursor)
+        self.btnTestOllama.setStyleSheet(
+            f"QPushButton {{ background: {t['primary']}; color: {t['primary_fg']}; border: none; "
+            f"border-radius: 6px; padding: 0 14px; font-size: 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {t['primary_hover']}; }}"
         )
-        self.ocrDescLabel.setWordWrap(True)
-        ocrCardLayout.addWidget(self.ocrStatusLabel)
-        ocrCardLayout.addWidget(self.ocrDescLabel)
-        self.vBoxLayout.addWidget(self.ocrCard)
+        self.btnTestOllama.clicked.connect(self.test_ollama_connection)
+        mod_row.addWidget(self.btnTestOllama)
+        oc.addLayout(mod_row)
 
-        self.ocrInputLabel = BodyLabel("Caminho ativo do executável do Tesseract:", self)
-        self.vBoxLayout.addWidget(self.ocrInputLabel)
-
-        # [GEMINI - PERSISTÊNCIA]: Campo com botão de procurar arquivo e restaurar integrado
-        ocrLayout = QHBoxLayout()
-        self.ocrInput = LineEdit(self)
-        self.ocrInput.setText(AppState.TESSERACT_PATH)
-        self.ocrInput.textChanged.connect(self.update_ocr_path)
-        ocrLayout.addWidget(self.ocrInput)
-
-        self.btnRestoreBundledOcr = PushButton("🔄 Usar Tesseract Integrado", self)
-        self.btnRestoreBundledOcr.clicked.connect(self.restore_bundled_tesseract)
-        ocrLayout.addWidget(self.btnRestoreBundledOcr)
-
-        self.btnBrowseOcr = PushButton("📁 Procurar outro executável", self)
-        self.btnBrowseOcr.clicked.connect(self.browse_tesseract)
-        ocrLayout.addWidget(self.btnBrowseOcr)
-        self.vBoxLayout.addLayout(ocrLayout)
-
-        self._update_ocr_status_card(AppState.TESSERACT_PATH)
-        
-        # [Opus - v1.0 Prep]: Selenium automation section removed for v1.0
-        # --- SEÇÃO AUTOMAÇÃO WEB (DESABILITADA) ---
-        self.vBoxLayout.addSpacing(20)
-        self.webLabel = SubtitleLabel("Automação Web (Selenium)", self)
-        self.vBoxLayout.addWidget(self.webLabel)
-        
-        self.webNoteLabel = BodyLabel(
-            "⚠️ A automação via Selenium está temporariamente desabilitada. "
-            "Este recurso retornará em uma versão futura.", self
+        # Caixa interna de diagnóstico de hardware
+        status_box = QFrame(ollama_card)
+        status_box.setStyleSheet(
+            f"QFrame {{ background: {t['sidebar']}; border: 1px solid {t['border']}; border-radius: 8px; }}"
         )
-        self.webNoteLabel.setWordWrap(True)
-        self.vBoxLayout.addWidget(self.webNoteLabel)
-        
-        # Espaçador final para empurrar tudo para cima
-        try:
-            policy_min = QSizePolicy.Policy.Minimum
-            policy_exp = QSizePolicy.Policy.Expanding
-        except AttributeError:
-            policy_min = QSizePolicy.Minimum
-            policy_exp = QSizePolicy.Expanding
-        self.vBoxLayout.addSpacerItem(QSpacerItem(20, 40, policy_min, policy_exp))
-
-    def update_api_key(self, text):
-        # [Opus - v1.0 Prep]: Now persists key to settings.json via set_api_key
-        AppState.set_api_key(text.strip())
-
-    def update_model(self, text):
-        # Pega o nome técnico antes do primeiro espaço
-        model_name = text.split(" ")[0].strip()
-        AppState.GEMINI_MODEL = model_name
-        AppState.save_settings()
-        
-    def _update_ocr_status_card(self, path: str):
-        """Atualiza o cartão visual indicando se o Tesseract em uso é o integrado ou externo."""
-        from core.paths import is_bundled_tesseract
-        if is_bundled_tesseract(path):
-            self.ocrStatusLabel.setText("✅ Motor de OCR Integrado ao Pacote")
-            self.ocrDescLabel.setText(
-                "O Tesseract OCR já vem embutido nesta versão do DocFiller com suporte aos idiomas "
-                "Português e Inglês. Nenhuma instalação ou configuração adicional no Windows é necessária."
-            )
-            self.btnRestoreBundledOcr.setEnabled(False)
-        else:
-            self.ocrStatusLabel.setText("⚙️ Motor de OCR Externo Personalizado")
-            self.ocrDescLabel.setText(
-                "Você está utilizando um executável externo configurado manualmente. "
-                "Para retornar ao motor que já vem dentro do aplicativo, clique em 'Usar Tesseract Integrado'."
-            )
-            self.btnRestoreBundledOcr.setEnabled(True)
-
-    def update_ocr_path(self, text):
-        # [GEMINI - PERSISTÊNCIA]: Salva no disco imediatamente toda vez que o usuário alterar
-        AppState.set_tesseract_path(text)
-        self._update_ocr_status_card(text)
-
-    def restore_bundled_tesseract(self):
-        """Restaura a configuração para o Tesseract que vem empacotado no aplicativo."""
-        bundled_path = AppState.restore_bundled_tesseract()
-        self.ocrInput.setText(bundled_path)
-        self._update_ocr_status_card(bundled_path)
-        InfoBar.success(
-            title="Tesseract Integrado Ativado",
-            content=f"O motor de OCR embutido foi restaurado com sucesso.",
-            orient=Qt.Horizontal,
-            isClosable=True,
-            position=InfoBarPosition.TOP_RIGHT,
-            duration=3500,
-            parent=self
+        sb_lay = QVBoxLayout(status_box)
+        sb_lay.setContentsMargins(12, 10, 12, 10)
+        sb_lay.setSpacing(4)
+        self.ollamaStatusTitle = QLabel("Status do Servidor Ollama: Não Verificado", status_box)
+        self.ollamaStatusTitle.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {t['fg']}; border: none; background: transparent;")
+        self.ollamaStatusBody = QLabel(
+            "Clique em Verificar Conexão e Hardware para listar modelos instalados e detectar GPU ou CPU.",
+            status_box,
         )
+        self.ollamaStatusBody.setWordWrap(True)
+        self.ollamaStatusBody.setStyleSheet(f"font-size: 11px; color: {t['fg_muted']}; border: none; background: transparent;")
+        sb_lay.addWidget(self.ollamaStatusTitle)
+        sb_lay.addWidget(self.ollamaStatusBody)
+        oc.addWidget(status_box)
 
-    def browse_tesseract(self):
-        """[GEMINI]: Abre a janela nativa do Windows para escolher o executável do Tesseract."""
-        from PySide6.QtWidgets import QFileDialog
-        caminho_inicial = str(Path(AppState.TESSERACT_PATH).parent) if AppState.TESSERACT_PATH else r"C:\Program Files"
-        file_path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Localizar Executável do Tesseract",
-            caminho_inicial,
-            "Executáveis (*.exe);;Todos os Arquivos (*.*)"
+        lbl_route = QLabel("Estratégia de Roteamento dos Agentes", ollama_card)
+        lbl_route.setStyleSheet(f"font-size: 12px; color: {t['fg_muted']};")
+        oc.addWidget(lbl_route)
+
+        self.routingCombo = ComboBox(ollama_card)
+        self.routingCombo.setFixedHeight(34)
+        r_idx = 0
+        for idx, (mode_key, mode_label) in enumerate(self._ROUTING_MODES):
+            self.routingCombo.addItem(mode_label, userData=mode_key)
+            if mode_key == AppState.ROUTING_MODE:
+                r_idx = idx
+        self.routingCombo.setCurrentIndex(r_idx)
+        self.routingCombo.currentIndexChanged.connect(self.update_routing_mode)
+        oc.addWidget(self.routingCombo)
+
+        lay.addWidget(ollama_card)
+
+        # Cartão 2: RapidOCR Latino
+        ocr_card = self._make_card(container)
+        ocr_lay = QVBoxLayout(ocr_card)
+        ocr_lay.setContentsMargins(18, 16, 18, 16)
+        ocr_lay.setSpacing(6)
+
+        engine, is_latin = get_rapidocr_engine()
+        ocr_title = (
+            "RapidOCR ONNX (Modelo Latino PP-OCRv5) Ativo"
+            if (engine is not None and is_latin)
+            else "RapidOCR ONNX Ativo" if engine is not None else "RapidOCR Indisponível"
         )
-        if file_path:
-            # Converte barras para padrão Windows
-            file_path_clean = str(Path(file_path))
-            self.ocrInput.setText(file_path_clean)
-            AppState.set_tesseract_path(file_path_clean)
-            self._update_ocr_status_card(file_path_clean)
-            InfoBar.success(
-                title="Caminho Configurado",
-                content=f"O executável foi atualizado para: {file_path_clean}",
+        lbl_ocr_t = QLabel(ocr_title, ocr_card)
+        lbl_ocr_t.setStyleSheet(f"font-size: 14px; font-weight: 600; color: {t['fg']};")
+        ocr_lay.addWidget(lbl_ocr_t)
+
+        lbl_ocr_b = QLabel(
+            "Reconhecimento óptico acelerado localmente preservando acentuação em português e corrigindo "
+            "automaticamente páginas digitalizadas em 90 graus, 180 graus ou 270 graus. PDFs digitais usam PyMuPDF direto.",
+            ocr_card,
+        )
+        lbl_ocr_b.setWordWrap(True)
+        lbl_ocr_b.setStyleSheet(f"font-size: 12px; color: {t['fg_muted']};")
+        ocr_lay.addWidget(lbl_ocr_b)
+        lay.addWidget(ocr_card)
+
+        # Cartão 3: Privacidade 100% Offline
+        priv_card = self._make_card(container)
+        p_lay = QHBoxLayout(priv_card)
+        p_lay.setContentsMargins(18, 14, 18, 14)
+        p_lay.setSpacing(12)
+
+        ico_sh = QLabel(priv_card)
+        ico_sh.setPixmap(svg_pixmap("shield", t["success"], 20))
+        p_lay.addWidget(ico_sh, 0, Qt.AlignTop)
+
+        p_txt_col = QVBoxLayout()
+        p_txt_col.setSpacing(4)
+        lbl_pt = QLabel("Privacidade Absoluta (Arquitetura 100% Offline)", priv_card)
+        lbl_pt.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {t['fg']};")
+        p_txt_col.addWidget(lbl_pt)
+
+        lbl_pb = QLabel(
+            "Nenhum arquivo, texto ou dado pessoal sai do seu computador. Todo o processamento ocorre na memória local.",
+            priv_card,
+        )
+        lbl_pb.setWordWrap(True)
+        lbl_pb.setStyleSheet(f"font-size: 12px; color: {t['fg_muted']};")
+        p_txt_col.addWidget(lbl_pb)
+        p_lay.addLayout(p_txt_col, 1)
+        lay.addWidget(priv_card)
+
+        lay.addStretch(1)
+        scroll.setWidget(wrapper)
+        outer.addWidget(scroll)
+
+    @staticmethod
+    def _make_card(parent: QWidget) -> QFrame:
+        t = tokens()
+        card = QFrame(parent)
+        card.setObjectName("SettingsMinimalCard")
+        card.setStyleSheet(
+            f"QFrame#SettingsMinimalCard {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 10px; }}"
+        )
+        return card
+
+    def update_ollama_url(self, text: str):
+        AppState.set_ollama_base_url(text)
+
+    def update_ollama_model(self, index: int):
+        if index >= 0:
+            model_id = self.modelCombo.itemData(index)
+            if model_id:
+                AppState.set_ollama_model(str(model_id))
+
+    def update_routing_mode(self, index: int):
+        if index >= 0:
+            mode_key = self.routingCombo.itemData(index)
+            if mode_key:
+                AppState.set_routing_mode(str(mode_key))
+
+    def test_ollama_connection(self):
+        self.btnTestOllama.setEnabled(False)
+        self.ollamaStatusTitle.setText("Consultando Servidor Ollama e Hardware")
+        self.ollamaStatusBody.setText("Verificando modelos instalados e alocação de VRAM")
+
+        self._check_worker = OllamaCheckWorker(
+            base_url=AppState.OLLAMA_BASE_URL,
+            target_model=AppState.OLLAMA_MODEL,
+            warm_up=True,
+        )
+        self._check_worker.result_ready.connect(self._on_ollama_status_ready)
+        self._check_worker.start()
+
+    def _on_ollama_status_ready(self, info: OllamaStatusInfo):
+        self.btnTestOllama.setEnabled(True)
+        if not info.online:
+            self.ollamaStatusTitle.setText("Servidor Ollama Desconectado")
+            self.ollamaStatusBody.setText(info.error_message)
+            InfoBar.error(
+                title="Ollama Offline",
+                content="Não foi possível conectar ao servidor local do Ollama.",
                 orient=Qt.Horizontal,
                 isClosable=True,
                 position=InfoBarPosition.TOP_RIGHT,
-                duration=3500,
-                parent=self
+                duration=5000,
+                parent=self,
             )
+            return
+
+        existing_ids = {self.modelCombo.itemData(i) for i in range(self.modelCombo.count())}
+        for m_name in info.installed_models:
+            if m_name not in existing_ids:
+                self.modelCombo.addItem(f"{m_name} (Instalado Localmente)", userData=m_name)
+
+        models_str = ", ".join(info.installed_models) if info.installed_models else "Nenhum modelo baixado"
+        if info.running_model:
+            if info.using_gpu:
+                hw = f"Ollama Online — GPU Ativa ({info.vram_gb:.2f} GB VRAM / {info.vram_percent:.0f}%)"
+            else:
+                hw = f"Ollama Online — Processador Ativo (RAM: {info.total_size_gb:.2f} GB)"
+        else:
+            hw = "Ollama Online (Nenhum Modelo Carregado no Momento)"
+
+        self.ollamaStatusTitle.setText(hw)
+        self.ollamaStatusBody.setText(f"Modelos no disco: {models_str}")
+        InfoBar.success(
+            title="Conexão Confirmada",
+            content=hw,
+            orient=Qt.Horizontal,
+            isClosable=True,
+            position=InfoBarPosition.TOP_RIGHT,
+            duration=4000,
+            parent=self,
+        )

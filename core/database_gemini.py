@@ -858,6 +858,99 @@ class DatabaseManager:
             
             return [dict(row) for row in rows]
 
+    # ──────────────────────────────────────────────────────────────────
+    # Snapshot Transacional de Sessão (para Desfazer / Undo na aba Sessões)
+    # ──────────────────────────────────────────────────────────────────
+
+    def capture_session_snapshot(self, session_id: int) -> Optional[Dict[str, Any]]:
+        """Captura um snapshot completo em memória da sessão (nome, pessoas, imóveis, extrações e vínculos)."""
+        if not session_id or session_id <= 0:
+            return None
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM sessions WHERE id = ?", (session_id,))
+            sess = cur.fetchone()
+            if not sess:
+                return None
+
+            cur.execute("SELECT * FROM session_persons WHERE session_id = ?", (session_id,))
+            persons = [dict(r) for r in cur.fetchall()]
+
+            cur.execute("SELECT * FROM session_properties WHERE session_id = ?", (session_id,))
+            properties = [dict(r) for r in cur.fetchall()]
+
+            cur.execute("SELECT * FROM extractions WHERE session_id = ?", (session_id,))
+            extractions = [dict(r) for r in cur.fetchall()]
+
+            ext_ids = [e["id"] for e in extractions]
+            links: List[Dict[str, Any]] = []
+            if ext_ids:
+                placeholders = ",".join("?" for _ in ext_ids)
+                cur.execute(f"SELECT * FROM extraction_links WHERE extraction_id IN ({placeholders})", ext_ids)
+                links = [dict(r) for r in cur.fetchall()]
+
+            return {
+                "session_id": session_id,
+                "session": dict(sess),
+                "persons": persons,
+                "properties": properties,
+                "extractions": extractions,
+                "links": links,
+            }
+
+    def restore_session_snapshot(self, snapshot: Dict[str, Any]) -> bool:
+        """Restaura atomicamente o estado anterior de uma sessão capturado por capture_session_snapshot."""
+        if not snapshot or not snapshot.get("session"):
+            return False
+        session_id = int(snapshot["session_id"])
+        sess = snapshot["session"]
+
+        with sqlite3.connect(self.db_path) as conn:
+            cur = conn.cursor()
+            # Verifica se a sessão ainda existe
+            cur.execute("SELECT id FROM sessions WHERE id = ?", (session_id,))
+            if not cur.fetchone():
+                return False
+
+            # Restaura metadados da sessão
+            cur.execute(
+                "UPDATE sessions SET name = ?, updated_at = ? WHERE id = ?",
+                (sess.get("name"), sess.get("updated_at"), session_id),
+            )
+
+            # Remove vínculos ligados a extrações atuais ou restauradas desta sessão
+            cur.execute("SELECT id FROM extractions WHERE session_id = ?", (session_id,))
+            cur_ext_ids = [r[0] for r in cur.fetchall()]
+            snap_ext_ids = [e["id"] for e in snapshot.get("extractions", [])]
+            all_ext_ids = list(set(cur_ext_ids + snap_ext_ids))
+            if all_ext_ids:
+                ph = ",".join("?" for _ in all_ext_ids)
+                cur.execute(f"DELETE FROM extraction_links WHERE extraction_id IN ({ph})", all_ext_ids)
+
+            # Remove pessoas, imóveis e extrações atuais desta sessão
+            cur.execute("DELETE FROM session_persons WHERE session_id = ?", (session_id,))
+            cur.execute("DELETE FROM session_properties WHERE session_id = ?", (session_id,))
+            cur.execute("DELETE FROM extractions WHERE session_id = ?", (session_id,))
+
+            def _insert_rows(table: str, rows: List[Dict[str, Any]]):
+                for row in rows:
+                    cols = list(row.keys())
+                    col_sql = ", ".join(cols)
+                    val_sql = ", ".join("?" for _ in cols)
+                    cur.execute(
+                        f"INSERT OR REPLACE INTO {table} ({col_sql}) VALUES ({val_sql})",
+                        [row[c] for c in cols],
+                    )
+
+            _insert_rows("session_persons", snapshot.get("persons", []))
+            _insert_rows("session_properties", snapshot.get("properties", []))
+            _insert_rows("extractions", snapshot.get("extractions", []))
+            _insert_rows("extraction_links", snapshot.get("links", []))
+
+            conn.commit()
+            return True
+
 # ──────────────────────────────────────────────────────────────────
 # Teste Rápido
 # ──────────────────────────────────────────────────────────────────

@@ -1,39 +1,32 @@
 """
-DocFiller — Linha de Atributo (Dados de Pessoa / Dados de Imóvel)
-=================================================================
-
-[Opus - v1.1 Sessions Redesign]:
-Implementa o comportamento aprovado pelo usuário para cada atributo:
-- Clique simples: seleciona a linha e revela o botão ✏️ no extremo direito
-  (permite selecionar texto com o mouse sem entrar em modo de edição sem querer).
-- Duplo clique: copia o valor do atributo para a área de transferência (emite sinal para toast).
-- Botão ✏️ (no extremo direito): abre edição inline apenas para aquele atributo (Salvar / Cancelar).
-- Indicador ⚠️: exibido quando documentos da mesma pessoa/imóvel divergem naquele campo,
-  mostrando as alternativas e o documento de origem de cada uma.
-- Indicador de override manual + opção de "Restaurar valor extraído".
+DocFiller v2.0 — Linha de Atributo Minimalista (Estilo Linear / Raycast)
+========================================================================
+- Clique simples: seleciona a linha e revela o botão Editar (ícone SVG) no extremo direito,
+  permitindo selecionar o texto com o mouse sem entrar em edição por acidente.
+- Duplo clique: copia o valor do atributo para a área de transferência.
+- Zero emojis, zero abreviações, zero reticências.
 """
 
 from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import Qt, Signal, QEvent
+from PySide6.QtCore import Qt, Signal, QEvent, QSize
 from PySide6.QtGui import QAction, QCursor
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy, QWidget
+    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy, QWidget
 )
 
 from core.entity_resolver_gemini import ConsolidatedField
+from ui.theme_minimal import tokens, svg_icon
 
 
 class AttributeFieldRow(QFrame):
-    """
-    Linha individual de um atributo no painel 'DADOS' (Pessoa) ou 'DADOS IMÓVEL' (Imóvel).
-    """
+    """Linha limpa de atributo dentro do cartão de Dados Consolidados."""
 
-    row_selected = Signal(object)               # Emite self quando clicado com clique simples
+    row_selected = Signal(object)               # Emite self no clique simples
     value_copied = Signal(str, str)             # (label, valor_copiado)
-    override_saved = Signal(str, object)        # (field_key, novo_valor_str_ou_None_para_restaurar)
+    override_saved = Signal(str, object)        # (field_key, novo_valor_str_ou_None)
 
     def __init__(self, field_key: str, label_text: str, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -52,19 +45,20 @@ class AttributeFieldRow(QFrame):
         self._apply_row_style()
 
     def _init_ui(self):
+        t = tokens()
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 6, 4)
-        layout.setSpacing(6)
+        layout.setContentsMargins(14, 9, 10, 9)
+        layout.setSpacing(10)
 
-        # Rótulo do campo (ex: "nome completo:")
-        self.lbl_name = QLabel(f"{self.label_text}:", self)
-        self.lbl_name.setMinimumWidth(128)
-        self.lbl_name.setMaximumWidth(150)
-        self.lbl_name.setStyleSheet("font-weight: 600; font-size: 12px; color: #8a94a6;")
+        # Rótulo do atributo
+        self.lbl_name = QLabel(self.label_text, self)
+        self.lbl_name.setMinimumWidth(145)
+        self.lbl_name.setMaximumWidth(165)
+        self.lbl_name.setStyleSheet(f"font-weight: 500; font-size: 12px; color: {t['fg_muted']}; background: transparent;")
         self.lbl_name.installEventFilter(self)
         layout.addWidget(self.lbl_name)
 
-        # Valor em modo visualização (permite seleção com o mouse sem entrar em edição)
+        # Valor em modo leitura (selecionável com mouse sem acionar edição)
         self.lbl_value = QLabel("NÃO ENCONTRADO", self)
         self.lbl_value.setWordWrap(True)
         self.lbl_value.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -73,279 +67,273 @@ class AttributeFieldRow(QFrame):
         self.lbl_value.installEventFilter(self)
         layout.addWidget(self.lbl_value, 1)
 
-        # Editor inline (oculto por padrão; só abre ao clicar no botão ✏️)
+        # Editor inline (oculto por padrão)
         self.edit_input = QLineEdit(self)
-        self.edit_input.setPlaceholderText(f"DIGITE {self.label_text.upper()}")
+        self.edit_input.setPlaceholderText(f"Digite {self.label_text}")
+        self.edit_input.setFixedHeight(28)
         self.edit_input.setStyleSheet(
-            "QLineEdit { padding: 2px 6px; font-size: 12px; border: 1px solid #009faa; border-radius: 4px; }"
+            f"QLineEdit {{ padding: 0 8px; font-size: 12px; color: {t['fg']}; "
+            f"background: {t['bg']}; border: 1px solid {t['primary']}; border-radius: 5px; }}"
         )
         self.edit_input.returnPressed.connect(self._save_inline_edit)
         self.edit_input.installEventFilter(self)
         self.edit_input.hide()
         layout.addWidget(self.edit_input, 1)
 
-        # Botão ⚠️ de divergência entre documentos (oculto se não houver conflito)
-        self.btn_conflict = QPushButton("⚠️", self)
-        self.btn_conflict.setFixedSize(24, 22)
+        # Pill de Divergência entre documentos (ícone SVG, sem emoji)
+        self.btn_conflict = QPushButton("Divergência", self)
+        self.btn_conflict.setIcon(svg_icon("alert", t["warning"], 13))
+        self.btn_conflict.setIconSize(QSize(13, 13))
+        self.btn_conflict.setFixedHeight(24)
         self.btn_conflict.setCursor(Qt.PointingHandCursor)
         self.btn_conflict.setStyleSheet(
-            "QPushButton { border: none; background: rgba(255, 185, 0, 0.18); border-radius: 4px; font-size: 12px; }"
-            "QPushButton:hover { background: rgba(255, 185, 0, 0.35); }"
+            f"QPushButton {{ border: 1px solid {t['warning']}; background: {t['warning_soft']}; "
+            f"color: {t['warning']}; border-radius: 5px; font-size: 11px; font-weight: 600; padding: 0 7px; }}"
+            f"QPushButton:hover {{ background: {t['warning']}; color: #111111; }}"
         )
         self.btn_conflict.clicked.connect(self._show_conflict_menu)
         self.btn_conflict.hide()
         layout.addWidget(self.btn_conflict)
 
         # Indicador discreto de edição manual (override)
-        self.lbl_override_badge = QLabel("✎", self)
-        self.lbl_override_badge.setToolTip("Editado manualmente (clique com botão direito para restaurar valor extraído)")
-        self.lbl_override_badge.setStyleSheet("color: #009faa; font-size: 11px; font-weight: bold;")
+        self.lbl_override_badge = QLabel("Editado", self)
+        self.lbl_override_badge.setStyleSheet(
+            f"font-size: 11px; font-weight: 600; color: {t['primary']}; "
+            f"background: {t['primary_soft']}; border-radius: 4px; padding: 2px 6px;"
+        )
+        self.lbl_override_badge.setToolTip("Editado manualmente (clique com o botão direito para restaurar valor extraído)")
         self.lbl_override_badge.hide()
         layout.addWidget(self.lbl_override_badge)
 
-        # Botões do modo de edição inline (Salvar ✔ / Cancelar ✕ / Restaurar ↺)
-        self.btn_save = QPushButton("✔", self)
-        self.btn_save.setFixedSize(24, 22)
-        self.btn_save.setToolTip("Salvar alteração manual (Enter)")
-        self.btn_save.setStyleSheet(
-            "QPushButton { border: none; background: rgba(16, 124, 16, 0.22); color: #2ecc71; border-radius: 4px; font-weight: bold; }"
-            "QPushButton:hover { background: rgba(16, 124, 16, 0.4); }"
-        )
-        self.btn_save.clicked.connect(self._save_inline_edit)
-        self.btn_save.hide()
-        layout.addWidget(self.btn_save)
-
-        self.btn_cancel = QPushButton("✕", self)
-        self.btn_cancel.setFixedSize(24, 22)
-        self.btn_cancel.setToolTip("Cancelar edição (Esc)")
-        self.btn_cancel.setStyleSheet(
-            "QPushButton { border: none; background: rgba(209, 52, 56, 0.20); color: #e74c3c; border-radius: 4px; font-weight: bold; }"
-            "QPushButton:hover { background: rgba(209, 52, 56, 0.38); }"
-        )
-        self.btn_cancel.clicked.connect(self.cancel_inline_edit)
-        self.btn_cancel.hide()
-        layout.addWidget(self.btn_cancel)
-
-        self.btn_restore = QPushButton("↺", self)
-        self.btn_restore.setFixedSize(24, 22)
-        self.btn_restore.setToolTip("Restaurar valor original extraído do documento")
-        self.btn_restore.setStyleSheet(
-            "QPushButton { border: none; background: rgba(128, 128, 128, 0.18); border-radius: 4px; font-size: 12px; }"
-            "QPushButton:hover { background: rgba(128, 128, 128, 0.35); }"
-        )
-        self.btn_restore.clicked.connect(self._restore_extracted_value)
-        self.btn_restore.hide()
-        layout.addWidget(self.btn_restore)
-
-        # Botão ✏️ no extremo direito (visível quando a linha está selecionada)
-        self.btn_edit = QPushButton("✏️", self)
-        self.btn_edit.setFixedSize(26, 22)
+        # Botão Editar (revelado no extremo direito ao selecionar a linha)
+        self.btn_edit = QPushButton("Editar", self)
+        self.btn_edit.setIcon(svg_icon("edit", t["fg"], 12))
+        self.btn_edit.setIconSize(QSize(12, 12))
+        self.btn_edit.setFixedHeight(24)
         self.btn_edit.setCursor(Qt.PointingHandCursor)
         self.btn_edit.setToolTip(f"Editar {self.label_text}")
         self.btn_edit.setStyleSheet(
-            "QPushButton { border: 1px solid rgba(0, 159, 170, 0.45); background: rgba(0, 159, 170, 0.12); border-radius: 4px; font-size: 11px; }"
-            "QPushButton:hover { background: rgba(0, 159, 170, 0.28); }"
+            f"QPushButton {{ border: 1px solid {t['border_strong']}; background: {t['card']}; "
+            f"color: {t['fg']}; border-radius: 5px; font-size: 11px; font-weight: 500; padding: 0 8px; }}"
+            f"QPushButton:hover {{ border-color: {t['primary']}; color: {t['primary']}; }}"
         )
         self.btn_edit.clicked.connect(self.start_inline_edit)
         self.btn_edit.hide()
         layout.addWidget(self.btn_edit)
 
-    # ──────────────────────────────────────────────────────────────
-    # Atualização de dados e estado visual
-    # ──────────────────────────────────────────────────────────────
+        # Botões Salvar e Cancelar da edição inline
+        self.btn_save = QPushButton("", self)
+        self.btn_save.setIcon(svg_icon("check", t["primary_fg"], 13))
+        self.btn_save.setIconSize(QSize(13, 13))
+        self.btn_save.setFixedSize(26, 26)
+        self.btn_save.setCursor(Qt.PointingHandCursor)
+        self.btn_save.setToolTip("Salvar alteração")
+        self.btn_save.setStyleSheet(
+            f"QPushButton {{ border: none; background: {t['primary']}; border-radius: 5px; }}"
+            f"QPushButton:hover {{ background: {t['primary_hover']}; }}"
+        )
+        self.btn_save.clicked.connect(self._save_inline_edit)
+        self.btn_save.hide()
+        layout.addWidget(self.btn_save)
 
-    def set_field_data(self, field: Optional[ConsolidatedField]):
-        """Atualiza o conteúdo da linha com o atributo consolidado."""
+        self.btn_cancel = QPushButton("", self)
+        self.btn_cancel.setIcon(svg_icon("x", t["fg_muted"], 13))
+        self.btn_cancel.setIconSize(QSize(13, 13))
+        self.btn_cancel.setFixedSize(26, 26)
+        self.btn_cancel.setCursor(Qt.PointingHandCursor)
+        self.btn_cancel.setToolTip("Cancelar edição")
+        self.btn_cancel.setStyleSheet(
+            f"QPushButton {{ border: 1px solid {t['border']}; background: {t['card']}; border-radius: 5px; }}"
+            f"QPushButton:hover {{ border-color: {t['error']}; }}"
+        )
+        self.btn_cancel.clicked.connect(self.cancel_inline_edit)
+        self.btn_cancel.hide()
+        layout.addWidget(self.btn_cancel)
+
+    def set_field(self, field: Optional[ConsolidatedField]):
+        self.cancel_inline_edit()
         self.current_field = field
-        if self._is_editing:
-            self.cancel_inline_edit()
+        t = tokens()
 
-        if not field or not field.display_value:
-            self.lbl_value.setText("não encontrado")
-            self.lbl_value.setStyleSheet("font-size: 12px; color: #777; font-style: italic;")
-            self.lbl_value.setToolTip("Clique simples seleciona • Duplo clique copia • ✏️ edita")
+        if field is None or not field.display_value:
+            self.lbl_value.setText("NÃO ENCONTRADO")
+            self.lbl_value.setStyleSheet(
+                f"font-size: 12px; font-style: italic; color: {t['fg_subtle']}; background: transparent;"
+            )
             self.btn_conflict.hide()
             self.lbl_override_badge.hide()
             return
 
         self.lbl_value.setText(field.display_value)
-        self.lbl_value.setStyleSheet("font-size: 12px; font-weight: 600;")
+        self.lbl_value.setStyleSheet(
+            f"font-size: 12px; font-weight: 600; color: {t['fg']}; background: transparent;"
+        )
 
-        # Tooltip informativo com origem do dado
-        tip_lines = [f"<b>{self.label_text}:</b> {field.display_value}"]
-        if field.is_overridden:
-            tip_lines.append("✏️ <i>Editado manualmente pelo usuário</i>")
-            if field.extracted_value:
-                tip_lines.append(f"Valor original extraído: {field.extracted_value} ({field.source_doc_name})")
-        elif field.source_doc_name:
-            tip_lines.append(f"📄 Fonte: {field.source_doc_name} [{field.source_doc_type}]")
-        tip_lines.append("💡 <i>Clique simples: seleciona | Duplo clique: copia</i>")
-        self.lbl_value.setToolTip("<br>".join(tip_lines))
-
-        self.lbl_override_badge.setVisible(field.is_overridden)
-
-        if field.has_conflict and len(field.alternatives) > 1:
-            alt_summary = "<br>".join(
-                f"• <b>{a.value}</b> — <i>{a.doc_name} [{a.doc_type}]</i>"
-                for a in field.alternatives
-            )
-            self.btn_conflict.setToolTip(
-                f"<b>⚠️ Divergência detectada entre documentos:</b><br>{alt_summary}<br><br>"
-                "<i>Clique no ícone ⚠️ para escolher qual valor usar.</i>"
-            )
+        if field.has_conflict:
+            alt_lines = [f"• {a.value} ({a.doc_type} — {a.doc_name})" for a in field.alternatives]
+            self.btn_conflict.setToolTip("Divergência encontrada entre documentos:\n" + "\n".join(alt_lines))
             self.btn_conflict.show()
         else:
             self.btn_conflict.hide()
 
+        if field.is_overridden:
+            self.lbl_override_badge.show()
+        else:
+            self.lbl_override_badge.hide()
+
     def set_selected(self, selected: bool):
-        """Define se esta linha está selecionada (revelando o botão ✏️ no extremo direito)."""
         self._is_selected = selected
         if not self._is_editing:
             self.btn_edit.setVisible(selected)
         self._apply_row_style()
 
     def _apply_row_style(self):
-        if self._is_selected or self._is_editing:
+        t = tokens()
+        if self._is_editing:
             self.setStyleSheet(
-                "#AttributeFieldRow { background-color: rgba(0, 159, 170, 0.13); "
-                "border: 1px solid rgba(0, 159, 170, 0.45); border-radius: 5px; }"
+                f"QFrame#AttributeFieldRow {{ background-color: {t['primary_soft']}; "
+                f"border-bottom: 1px solid {t['border']}; }}"
+            )
+        elif self._is_selected:
+            self.setStyleSheet(
+                f"QFrame#AttributeFieldRow {{ background-color: {t['sidebar']}; "
+                f"border-bottom: 1px solid {t['border']}; }}"
             )
         else:
             self.setStyleSheet(
-                "#AttributeFieldRow { background-color: transparent; "
-                "border: 1px solid transparent; border-radius: 5px; }"
-                "#AttributeFieldRow:hover { background-color: rgba(128, 128, 128, 0.08); }"
+                f"QFrame#AttributeFieldRow {{ background-color: transparent; "
+                f"border-bottom: 1px solid {t['border']}; }}"
+                f"QFrame#AttributeFieldRow:hover {{ background-color: {t['card_hover']}; }}"
             )
 
-    # ──────────────────────────────────────────────────────────────
-    # Edição Inline (apenas via botão ✏️)
-    # ──────────────────────────────────────────────────────────────
-
     def start_inline_edit(self):
-        """Entra no modo de edição inline para este atributo específico."""
-        self.row_selected.emit(self)
+        if self._is_editing:
+            return
         self._is_editing = True
-        current_val = self.current_field.display_value if (self.current_field and self.current_field.display_value) else ""
+        current_val = self.current_field.display_value if self.current_field else ""
         self.edit_input.setText(current_val)
         self.lbl_value.hide()
         self.btn_edit.hide()
+        self.btn_conflict.hide()
+        self.lbl_override_badge.hide()
         self.edit_input.show()
         self.btn_save.show()
         self.btn_cancel.show()
-        self.btn_restore.setVisible(bool(self.current_field and self.current_field.is_overridden))
         self.edit_input.setFocus()
         self.edit_input.selectAll()
         self._apply_row_style()
 
     def cancel_inline_edit(self):
-        """Sai do modo de edição sem salvar."""
+        if not self._is_editing:
+            return
         self._is_editing = False
         self.edit_input.hide()
         self.btn_save.hide()
         self.btn_cancel.hide()
-        self.btn_restore.hide()
         self.lbl_value.show()
+        if self.current_field:
+            if self.current_field.has_conflict:
+                self.btn_conflict.show()
+            if self.current_field.is_overridden:
+                self.lbl_override_badge.show()
         self.btn_edit.setVisible(self._is_selected)
         self._apply_row_style()
 
     def _save_inline_edit(self):
-        if not self._is_editing:
-            return
-        new_text = self.edit_input.text().strip().upper()
-        self.cancel_inline_edit()
-        if new_text:
-            self.override_saved.emit(self.field_key, new_text)
-        else:
-            # Se apagou tudo e salvou, restaura o extraído
-            self.override_saved.emit(self.field_key, None)
+        new_val = self.edit_input.text().strip().upper()
+        self._is_editing = False
+        self.edit_input.hide()
+        self.btn_save.hide()
+        self.btn_cancel.hide()
+        self.lbl_value.show()
+        self.btn_edit.setVisible(self._is_selected)
+        self._apply_row_style()
+
+        if self.current_field is not None:
+            self.current_field.display_value = new_val
+            self.current_field.is_overridden = True
+            self.set_field(self.current_field)
+
+        self.override_saved.emit(self.field_key, new_val)
 
     def _restore_extracted_value(self):
-        """Remove o override manual e restaura o valor extraído originalmente."""
-        self.cancel_inline_edit()
+        if self.current_field is not None:
+            self.current_field.display_value = self.current_field.extracted_value
+            self.current_field.is_overridden = False
+            self.set_field(self.current_field)
         self.override_saved.emit(self.field_key, None)
 
-    # ──────────────────────────────────────────────────────────────
-    # Cópia por Duplo Clique e Menus
-    # ──────────────────────────────────────────────────────────────
-
     def copy_value_to_clipboard(self):
-        """Copia o valor atual para a área de transferência."""
         val = self.current_field.display_value if self.current_field else ""
         if not val:
             return
-        from PySide6.QtWidgets import QApplication
         QApplication.clipboard().setText(val)
         self.value_copied.emit(self.label_text, val)
 
-    def _show_conflict_menu(self):
-        if not self.current_field or not self.current_field.alternatives:
-            return
-        menu = QMenu(self)
-        header = QAction("⚠️ Escolher valor entre documentos divergentes:", self)
-        header.setEnabled(False)
-        menu.addAction(header)
-        menu.addSeparator()
-
-        for alt in self.current_field.alternatives:
-            act = QAction(f"{alt.value}  —  ({alt.doc_name} [{alt.doc_type}])", self)
-            act.triggered.connect(lambda checked=False, v=alt.value: self.override_saved.emit(self.field_key, v))
-            menu.addAction(act)
-
-        if self.current_field.is_overridden:
-            menu.addSeparator()
-            act_rest = QAction("↺ Restaurar seleção automática por prioridade", self)
-            act_rest.triggered.connect(self._restore_extracted_value)
-            menu.addAction(act_rest)
-
-        menu.exec(QCursor.pos())
-
-    def _show_context_menu(self, pos):
-        menu = QMenu(self)
-        val = self.current_field.display_value if self.current_field else ""
-        if val:
-            act_copy = QAction(f"📋 Copiar '{val}'", self)
-            act_copy.triggered.connect(self.copy_value_to_clipboard)
-            menu.addAction(act_copy)
-
-        act_edit = QAction(f"✏️ Editar {self.label_text}", self)
-        act_edit.triggered.connect(self.start_inline_edit)
-        menu.addAction(act_edit)
-
-        if self.current_field and self.current_field.is_overridden:
-            ext_v = self.current_field.extracted_value or "não encontrado"
-            act_restore = QAction(f"↺ Restaurar valor extraído ({ext_v})", self)
-            act_restore.triggered.connect(self._restore_extracted_value)
-            menu.addAction(act_restore)
-
-        menu.exec(self.mapToGlobal(pos))
-
-    # ──────────────────────────────────────────────────────────────
-    # Eventos de Mouse e Teclado (Clique simples vs Duplo clique)
-    # ──────────────────────────────────────────────────────────────
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and not self._is_editing:
-            self.row_selected.emit(self)
-        super().mousePressEvent(event)
-
-    def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton and not self._is_editing:
-            self.row_selected.emit(self)
-            self.copy_value_to_clipboard()
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
-
-    def eventFilter(self, watched, event):
-        if watched is self.edit_input and event.type() == QEvent.KeyPress:
-            if event.key() == Qt.Key_Escape:
-                self.cancel_inline_edit()
-                return True
-        elif watched in (self.lbl_name, self.lbl_value) and not self._is_editing:
+    def eventFilter(self, obj, event):
+        if obj in (self.lbl_name, self.lbl_value):
             if event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
                 self.row_selected.emit(self)
             elif event.type() == QEvent.MouseButtonDblClick and event.button() == Qt.LeftButton:
                 self.row_selected.emit(self)
                 self.copy_value_to_clipboard()
                 return True
-        return super().eventFilter(watched, event)
+        elif obj is self.edit_input:
+            if event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape:
+                self.cancel_inline_edit()
+                return True
+        return super().eventFilter(obj, event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.row_selected.emit(self)
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.row_selected.emit(self)
+            self.copy_value_to_clipboard()
+        super().mouseDoubleClickEvent(event)
+
+    def _show_conflict_menu(self):
+        if not self.current_field or not self.current_field.alternatives:
+            return
+        menu = QMenu(self)
+        header = QAction("Valores divergentes encontrados — clique para aplicar:", self)
+        header.setEnabled(False)
+        menu.addAction(header)
+        menu.addSeparator()
+
+        for alt in self.current_field.alternatives:
+            act = QAction(f"{alt.value}   ({alt.doc_type} — {alt.doc_name})", self)
+            act.triggered.connect(lambda _checked=False, v=alt.value: self._apply_alternative(v))
+            menu.addAction(act)
+
+        menu.exec(QCursor.pos())
+
+    def _apply_alternative(self, value: str):
+        if self.current_field is not None:
+            self.current_field.display_value = value
+            self.current_field.is_overridden = True
+            self.set_field(self.current_field)
+        self.override_saved.emit(self.field_key, value)
+
+    def _show_context_menu(self, pos):
+        t = tokens()
+        menu = QMenu(self)
+        if self.current_field and self.current_field.display_value:
+            act_copy = QAction(svg_icon("copy", t["fg_muted"], 14), f"Copiar {self.label_text}", self)
+            act_copy.triggered.connect(self.copy_value_to_clipboard)
+            menu.addAction(act_copy)
+
+        act_edit = QAction(svg_icon("edit", t["fg_muted"], 14), f"Editar {self.label_text}", self)
+        act_edit.triggered.connect(self.start_inline_edit)
+        menu.addAction(act_edit)
+
+        if self.current_field and self.current_field.is_overridden:
+            menu.addSeparator()
+            act_restore = QAction(svg_icon("refresh", t["primary"], 14), "Restaurar Valor Extraído Original", self)
+            act_restore.triggered.connect(self._restore_extracted_value)
+            menu.addAction(act_restore)
+
+        menu.exec(self.mapToGlobal(pos))

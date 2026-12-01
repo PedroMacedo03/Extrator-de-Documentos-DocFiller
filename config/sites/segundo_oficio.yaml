@@ -1,0 +1,10 @@
+id: segundo_oficio
+name: 2º Ofício (Interdições e Tutelas)
+url: https://2oficiointerdicoesetutelas.com.br/
+engine: embedded
+billing: pago
+scope: pessoa
+category: cartorio
+requires_auth: false
+notes: Sem login; precisa de identificação do requerente (suas informações).
+mappings: []

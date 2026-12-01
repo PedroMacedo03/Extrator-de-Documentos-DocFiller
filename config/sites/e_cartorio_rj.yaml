@@ -1,0 +1,10 @@
+id: e_cartorio_rj
+name: e-Cartório RJ
+url: https://admin.e-cartoriorj.com.br/
+engine: chrome
+billing: pago
+scope: pessoa
+category: cartorio
+requires_auth: true
+notes: Precisa de login.
+mappings: []

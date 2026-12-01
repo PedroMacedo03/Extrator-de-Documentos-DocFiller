@@ -1,6 +1,6 @@
-; Script Inno Setup para DocFiller v1.1.1
+; Script Inno Setup para DocFiller v2.0.0
 #define MyAppName "DocFiller"
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "DocFiller Team"
 #define MyAppExeName "DocFiller.exe"
 

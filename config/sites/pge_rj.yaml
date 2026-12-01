@@ -1,0 +1,34 @@
+id: pge_rj
+name: PGE RJ (Solicitação CND)
+url: https://portal-contribuinte.rj.gov.br/solicitacao-cnd
+engine: embedded
+billing: gratuito
+scope: pessoa
+category: governo
+requires_auth: false
+notes: Precisa de um e-mail para enviar a certidão.
+mappings: []
+preset_steps:
+- action: select_dropdown
+  label_contains: tipo de contribuinte
+  option_text: Pessoa Física
+  delay_ms: 260
+- action: pick_option
+  option_text: Pessoa Física
+  delay_ms: 320
+- action: fill_by_label
+  label_contains: cpf
+  field_key: pessoa_cpf
+  delay_ms: 220
+- action: select_dropdown
+  label_contains: tipo de emissao
+  option_text: Por e-mail
+  delay_ms: 260
+- action: pick_option
+  option_text: Por e-mail
+  delay_ms: 320
+- action: fill_by_label
+  label_contains: e-mail
+  field_key: requerente_email
+  fallback_key: pessoa_email
+  delay_ms: 150

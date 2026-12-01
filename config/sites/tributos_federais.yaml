@@ -1,0 +1,10 @@
+id: tributos_federais
+name: Tributos Federais (Receita Federal)
+url: https://servicos.receitafederal.gov.br/servico/certidoes/#/home/cpf
+engine: embedded
+billing: gratuito
+scope: pessoa
+category: governo
+requires_auth: false
+notes: Certidão gratuita de tributos federais (CPF).
+mappings: []

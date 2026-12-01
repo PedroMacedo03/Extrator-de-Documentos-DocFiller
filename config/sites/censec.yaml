@@ -1,0 +1,10 @@
+id: censec
+name: CENSEC — Central Notarial
+url: https://censec.org.br/
+engine: chrome
+billing: pago
+scope: pessoa
+category: cartorio
+requires_auth: true
+notes: Requer conta certificada ou certificado digital no Chrome Dedicado.
+mappings: []

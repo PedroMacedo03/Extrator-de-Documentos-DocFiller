@@ -1,0 +1,10 @@
+id: quitacao_fiscal_rj
+name: Quitação Fiscal RJ (IPTU)
+url: https://www2.rio.rj.gov.br/smf/iptucertfiscal/
+engine: embedded
+billing: gratuito
+scope: imovel
+category: prefeitura
+requires_auth: false
+notes: Certidão gratuita de quitação fiscal do imóvel (Prefeitura do Rio).
+mappings: []

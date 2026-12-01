@@ -1,0 +1,10 @@
+id: portal_extrajudicial_tjrj
+name: Portal Extrajudicial (TJRJ)
+url: https://www3.tjrj.jus.br/CJE/certidao/judicial/selecionarComarcas
+engine: embedded
+billing: gratuito
+scope: imovel
+category: tribunal
+requires_auth: false
+notes: Sem login; precisa de identificação do requerente. Permite múltiplas certidões.
+mappings: []

@@ -1,0 +1,10 @@
+id: primeiro_oficio
+name: 1º Ofício (Registro Civil)
+url: https://www.registrocivil.net/88708
+engine: chrome
+billing: pago
+scope: pessoa
+category: cartorio
+requires_auth: true
+notes: Precisa de login.
+mappings: []

@@ -1,0 +1,10 @@
+id: onr_registradores
+name: ONR Registradores (RI Digital)
+url: https://ridigital.org.br/Acesso.aspx
+engine: chrome
+billing: pago
+scope: imovel
+category: cartorio
+requires_auth: true
+notes: Precisa de login com autenticação no celular.
+mappings: []

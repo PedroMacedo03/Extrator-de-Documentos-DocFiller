@@ -111,3 +111,39 @@ def get_tessdata_prefix(tesseract_exe_path: str = "") -> str:
     if tessdata.exists():
         return str(tessdata)
     return ""
+
+
+def get_rapidocr_models_dir() -> Path:
+    """
+    # [Opus - v2.0 Local Pipeline]: Retorna o diretório contendo o modelo de reconhecimento
+    # latino do RapidOCR (latin_PP-OCRv5_rec_infer.onnx).
+    """
+    candidates = [
+        APP_DIR / "_internal" / "rapidocr_models",
+        APP_DIR / "rapidocr_models",
+        BUNDLE_DIR / "rapidocr_models",
+        APP_DIR / "bin" / "rapidocr_models",
+    ]
+    for cand in candidates:
+        if (cand / "latin_PP-OCRv5_rec_infer.onnx").is_file() or (cand / "latin_PP-OCRv3_rec_infer.onnx").is_file():
+            return cand
+    return APP_DIR / "bin" / "rapidocr_models"
+
+
+def get_latin_rapidocr_paths() -> tuple[str | None, str | None]:
+    """
+    # [Opus - v2.0 Local Pipeline]: Retorna (rec_model_path, rec_keys_path) do modelo latino
+    # do RapidOCR para preservar acentuação em português (ç, ã, õ, á, é, í, ó, ú, â, ê, ô).
+    # Prioriza o modelo PP-OCRv5 Latino (que já traz o dicionário embutido nos metadados ONNX
+    # e opera na resolução nativa [3, 48, 320]).
+    """
+    models_dir = get_rapidocr_models_dir()
+    rec_v5 = models_dir / "latin_PP-OCRv5_rec_infer.onnx"
+    if rec_v5.is_file():
+        return str(rec_v5), None
+
+    rec_v3 = models_dir / "latin_PP-OCRv3_rec_infer.onnx"
+    rec_keys = models_dir / "latin_dict.txt"
+    model_str = str(rec_v3) if rec_v3.is_file() else None
+    keys_str = str(rec_keys) if rec_keys.is_file() else None
+    return model_str, keys_str

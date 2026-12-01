@@ -1,0 +1,18 @@
+id: justica_federal_trf2
+name: Justiça Federal (TRF2)
+url: https://certidoes.trf2.jus.br/certidoes/#/principal/solicitar
+engine: embedded
+billing: gratuito
+scope: pessoa
+category: tribunal
+requires_auth: false
+notes: Certidão gratuita da Justiça Federal (2ª Região).
+mappings: []
+preset_steps:
+- action: select_dropdown
+  label_contains: tipo de certidao
+  option_text: Certidão Judicial Cível
+  delay_ms: 260
+- action: pick_option
+  option_text: Certidão Judicial Cível
+  delay_ms: 240

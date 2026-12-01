@@ -1,16 +1,32 @@
 """
-DocFiller — OCR Híbrido Local
-=============================
+DocFiller — OCR Híbrido Local (PyMuPDF + RapidOCR Modelo Latino)
+================================================================
 
-Implementa uma abordagem híbrida de extração de texto para alimentar o mascarador LGPD:
-
-1. PDFs com camada de texto (nativos): Extração direta super rápida usando PyMuPDF.
-2. Imagens (PNG, JPG) e PDFs escaneados: Extração via Tesseract OCR (100% offline).
+Implementa a extração óptica 100% local e offline para o pipeline v2.0:
+1. PDFs com camada de texto nativo: Extração direta instantânea via PyMuPDF (confiança 1.0).
+2. Imagens (PNG, JPG, TIFF) e PDFs digitalizados:
+   - Motor primário: RapidOCR (ONNX Runtime) configurado explicitamente com o modelo
+     de reconhecimento Latino (latin_PP-OCRv3_rec_infer.onnx + latin_dict.txt),
+     preservando acentuação e cedilha do português brasileiro (Ç, Ã, Õ, Á, É, Í, Ó, Ú, Â, Ê).
+   - Detecção e correção automática de scans deitados (90° / 270°) antes do agrupamento.
+   - Reconstrução espacial de linhas pelas bounding boxes (ordenando top-to-bottom e
+     agrupando colunas da mesma linha horizontal com '|').
+   - Fallback para Tesseract 5.4 embutido caso o RapidOCR não esteja disponível.
 """
+
+from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Optional, Tuple, List
+
+import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
+
+try:
+    import cv2
+except ImportError:
+    cv2 = None
 
 try:
     import pymupdf as fitz  # PyMuPDF
@@ -18,51 +34,123 @@ except ImportError:
     fitz = None
 
 try:
+    from rapidocr_onnxruntime import RapidOCR
+except ImportError:
+    RapidOCR = None
+
+try:
     import pytesseract
 except ImportError:
     pytesseract = None
 
 
+# Instância singleton em memória para evitar recarregar sessões ONNX a cada página
+_RAPIDOCR_SINGLETON: Optional["RapidOCR"] = None
+_RAPIDOCR_IS_LATIN: bool = False
+
+
+def get_rapidocr_engine() -> Tuple[Optional["RapidOCR"], bool]:
+    """
+    Inicializa (uma única vez) e retorna o motor RapidOCR configurado com o modelo Latino.
+    Retorna (engine, is_latin_model).
+    """
+    global _RAPIDOCR_SINGLETON, _RAPIDOCR_IS_LATIN
+    if RapidOCR is None:
+        return None, False
+
+    if _RAPIDOCR_SINGLETON is not None:
+        return _RAPIDOCR_SINGLETON, _RAPIDOCR_IS_LATIN
+
+    from core.paths import get_latin_rapidocr_paths
+    rec_model_path, rec_keys_path = get_latin_rapidocr_paths()
+
+    try:
+        if rec_model_path:
+            kwargs = {
+                "rec_model_path": rec_model_path,
+                "text_score": 0.45,
+                "det_unclip_ratio": 1.6,
+                "det_box_thresh": 0.45,
+            }
+            if rec_keys_path:
+                kwargs["rec_keys_path"] = rec_keys_path
+            _RAPIDOCR_SINGLETON = RapidOCR(**kwargs)
+            _RAPIDOCR_IS_LATIN = True
+        else:
+            _RAPIDOCR_SINGLETON = RapidOCR(text_score=0.45)
+            _RAPIDOCR_IS_LATIN = False
+    except Exception as e:
+        print(f"[OCR] Aviso ao carregar RapidOCR Latino ({e}), tentando padrão...")
+        try:
+            _RAPIDOCR_SINGLETON = RapidOCR(text_score=0.45)
+            _RAPIDOCR_IS_LATIN = False
+        except Exception:
+            _RAPIDOCR_SINGLETON = None
+            _RAPIDOCR_IS_LATIN = False
+
+    return _RAPIDOCR_SINGLETON, _RAPIDOCR_IS_LATIN
+
+
 class HybridOCR:
     """
-    Motor de extração de texto híbrido (Texto Nativo + OCR Offline).
+    Motor de extração de texto híbrido (Texto Nativo PyMuPDF + RapidOCR ONNX Latino).
     """
 
     def __init__(
-        self, 
+        self,
         tesseract_cmd: str | None = None,
         poppler_path: str | None = None,
-        lang: str = "por"
+        lang: str = "por",
     ):
-        """
-        Inicializa o extrator híbrido.
-        No Windows, tesseract_cmd geralmente precisa ser fornecido se não estiver no PATH.
-        (A dependência do poppler foi removida para facilitar no Windows!)
-        """
         self.lang = lang
+        self.last_confidence: float = 1.0
+        self.last_page_confidences: List[float] = []
 
-        # [Opus - v1.0 Prep]: Resolução dinâmica do executável e diretório tessdata
+        # Mantém configuração do Tesseract apenas como fallback secundário
         from core.paths import get_default_tesseract_path, get_tessdata_prefix
         chosen_cmd = tesseract_cmd or get_default_tesseract_path()
-
-        # Validação de resiliência: se o caminho configurado não existir em disco,
-        # faz fallback automático para o Tesseract integrado no pacote
         if not chosen_cmd or not os.path.isfile(chosen_cmd):
             fallback_cmd = get_default_tesseract_path()
             if os.path.isfile(fallback_cmd):
                 chosen_cmd = fallback_cmd
 
-        if chosen_cmd and pytesseract is not None:
-            if os.path.exists(chosen_cmd):
-                pytesseract.pytesseract.tesseract_cmd = chosen_cmd
-                tessdata_dir = get_tessdata_prefix(chosen_cmd)
-                if tessdata_dir:
-                    os.environ["TESSDATA_PREFIX"] = tessdata_dir
+        if chosen_cmd and pytesseract is not None and os.path.exists(chosen_cmd):
+            pytesseract.pytesseract.tesseract_cmd = chosen_cmd
+            tessdata_dir = get_tessdata_prefix(chosen_cmd)
+            if tessdata_dir:
+                os.environ["TESSDATA_PREFIX"] = tessdata_dir
+
+    # ──────────────────────────────────────────────────────────────────
+    # API Pública
+    # ──────────────────────────────────────────────────────────────────
 
     def extract_text(self, file_path: str | Path) -> str:
         """
-        Ponto de entrada principal. Determina o tipo de arquivo e aplica
-        a melhor estratégia de extração.
+        Extrai o texto completo de um PDF ou imagem e atualiza self.last_confidence.
+        """
+        pages, confidences, avg_conf = self.extract_pages_with_meta(file_path)
+        self.last_page_confidences = confidences
+        self.last_confidence = avg_conf
+        if len(pages) == 1:
+            return pages[0]
+        return "\n\n".join(f"--- PÁGINA {i + 1} ---\n{p}" for i, p in enumerate(pages))
+
+    def extract_pages(self, file_path: str | Path) -> list[str]:
+        """
+        Retorna uma lista com o texto de cada página do arquivo (1 item por página)
+        e atualiza self.last_page_confidences e self.last_confidence.
+        """
+        pages, confidences, avg_conf = self.extract_pages_with_meta(file_path)
+        self.last_page_confidences = confidences
+        self.last_confidence = avg_conf
+        return pages
+
+    def extract_pages_with_meta(
+        self, file_path: str | Path
+    ) -> Tuple[List[str], List[float], float]:
+        """
+        Retorna (lista_de_textos_por_pagina, lista_de_confiancas_por_pagina, confianca_media_geral).
+        Decide página a página entre camada de texto vetorial nativa e OCR óptico.
         """
         path = Path(file_path)
         if not path.exists():
@@ -71,178 +159,251 @@ class HybridOCR:
         ext = path.suffix.lower()
 
         if ext == ".pdf":
-            return self._process_pdf(path)
-        elif ext in [".png", ".jpg", ".jpeg", ".tiff", ".bmp"]:
-            return self._process_image(path)
+            if fitz is None:
+                raise ImportError("PyMuPDF (fitz) não está instalado. Execute: pip install PyMuPDF")
+            pages_text: List[str] = []
+            pages_conf: List[float] = []
+            doc = fitz.open(path)
+            try:
+                for page in doc:
+                    native = page.get_text("text").strip()
+                    alnum_count = sum(1 for c in native if c.isalnum())
+                    if alnum_count >= 50:
+                        pages_text.append(native)
+                        pages_conf.append(1.0)
+                    else:
+                        text, conf = self._ocr_pdf_page(page)
+                        pages_text.append(text)
+                        pages_conf.append(conf)
+            finally:
+                doc.close()
+
+            avg_conf = (sum(pages_conf) / len(pages_conf)) if pages_conf else 0.0
+            self.last_page_confidences = pages_conf
+            self.last_confidence = avg_conf
+            return pages_text, pages_conf, avg_conf
+
+        elif ext in [".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp"]:
+            img = Image.open(path)
+            text, conf = self._ocr_pil_image(img)
+            self.last_page_confidences = [conf]
+            self.last_confidence = conf
+            return [text], [conf], conf
+
         else:
             raise ValueError(f"Formato de arquivo não suportado: {ext}")
 
-    def _process_pdf(self, path: Path) -> str:
-        """Processa um arquivo PDF (tenta nativo, fallback para OCR)."""
-        if fitz is None:
-            raise ImportError("PyMuPDF (fitz) não está instalado. Execute: pip install PyMuPDF")
+    # ──────────────────────────────────────────────────────────────────
+    # Pipeline RapidOCR com Rotação 90°/270° e Reconstrução Espacial
+    # ──────────────────────────────────────────────────────────────────
 
-        # 1. Tenta extração de texto nativa primeiro
-        doc = fitz.open(path)
-        full_text = []
-        num_pages = len(doc)  # <-- Pegamos o número de páginas antes de fechar!
-        
-        for page in doc:
-            # Extrai blocos de texto mantendo um pouco da estrutura
-            text = page.get_text("text")
-            full_text.append(text)
-            
-        doc.close()
-        
-        combined_text = "\n".join(full_text).strip()
-        
-        # Heurística: Se a quantidade de texto for muito pequena em relação
-        # ao número de páginas, provavelmente é um PDF escaneado (imagens dentro do PDF).
-        # Em média, uma página com dados tem pelo menos 50-100 caracteres.
-        if len(combined_text) < (num_pages * 50):
-            print(f"[OCR] PDF escaneado detectado ({path.name}). Iniciando OCR via Tesseract...")
-            return self._ocr_pdf(path)
-            
-        print(f"[OCR] PDF com texto nativo detectado ({path.name}). Extração limpa realizada.")
-        return combined_text
-
-    def _ocr_pdf(self, path: Path) -> str:
-        """Converte PDF para imagens e aplica Tesseract (sem precisar de Poppler!)."""
-        if pytesseract is None:
-            raise ImportError("pytesseract não instalado. Execute: pip install pytesseract")
-
-        doc = fitz.open(path)
-        full_text = []
-        
-        for i, page in enumerate(doc):
-            # Usamos o próprio PyMuPDF para renderizar a página como imagem (zoom para 300 DPI aprox)
-            zoom = 300 / 72  # 72 é o DPI padrão do PDF
-            mat = fitz.Matrix(zoom, zoom)
-            pix = page.get_pixmap(matrix=mat)
-            
-            # Converte os pixels para uma imagem PIL legível pelo Tesseract
-            mode = "RGBA" if pix.alpha else "RGB"
-            img = Image.frombytes(mode, [pix.width, pix.height], pix.samples)
-            
-            # Pré-processamento básico
-            processed_img = self._preprocess_image(img)
-            
-            # Extração de texto
-            # [LEGACY]: text = pytesseract.image_to_string(processed_img, lang=self.lang)
-            # [GEMINI - MULTI-PASS]: Executa PSM padrão e PSM 6 (bloco uniforme). Em documentos como RG,
-            # os campos em caixas adjacentes (ex: RG e Data de Expedição) são ignorados pelo PSM 3 mas
-            # lidos com máxima fidelidade pelo PSM 6.
-            # [Opus - RG/CNH Multi-Layout OCR]: Inclui 3ª passada sem filtro agressivo (img original em PSM 6)
-            # para evitar que fundos de segurança (guilloche de CNH e RGs coloridos) destruam dígitos de CPF.
-            try:
-                combined_page = self._run_multipass_ocr(img, processed_img)
-                full_text.append(f"--- PÁGINA {i+1} ---\n{combined_page}")
-            except pytesseract.TesseractNotFoundError:
-                doc.close()
-                raise FileNotFoundError("O executável do Tesseract OCR não foi encontrado no Windows! Verifique as configurações.")
-            except Exception as e:
-                doc.close()
-                raise RuntimeError(f"Erro no Tesseract: {str(e)}")
-
-        doc.close()
-        return "\n".join(full_text)
-
-    def _process_image(self, path: Path) -> str:
-        """Processa uma imagem direta com Tesseract."""
-        if pytesseract is None:
-            raise ImportError("pytesseract não instalado. Execute: pip install pytesseract")
-
-        img = Image.open(path)
-        processed_img = self._preprocess_image(img)
-        
-        try:
-            # [Opus - RG/CNH Multi-Layout OCR]: Usa pipeline multi-pass (com e sem filtro de nitidez)
-            result = self._run_multipass_ocr(img, processed_img)
-
-            print(f"[OCR] Imagem processada com sucesso ({path.name}).")
-            return result
-        except pytesseract.TesseractNotFoundError:
-            raise FileNotFoundError("O executável do Tesseract OCR não foi encontrado no Windows! Verifique as configurações.")
-
-    # [Opus - v1.0 Multi-Doc]: OCR por página. Retorna uma lista (1 texto por página) para permitir
-    # que PDFs com vários documentos sejam segmentados. Decide página a página entre texto nativo
-    # e OCR, o que cobre PDFs mistos (algumas páginas digitais, outras escaneadas).
-    def extract_pages(self, file_path: str | Path) -> list[str]:
-        path = Path(file_path)
-        if not path.exists():
-            raise FileNotFoundError(f"Arquivo não encontrado: {path}")
-        if path.suffix.lower() != ".pdf":
-            return [self.extract_text(path)]
-        if fitz is None:
-            raise ImportError("PyMuPDF (fitz) não está instalado. Execute: pip install PyMuPDF")
-
-        pages: list[str] = []
-        doc = fitz.open(path)
-        try:
-            for page in doc:
-                native = page.get_text("text").strip()
-                if len(native) >= 50:
-                    pages.append(native)
-                else:
-                    pages.append(self._ocr_single_page(page))
-        finally:
-            doc.close()
-        return pages
-
-    def _ocr_single_page(self, page) -> str:
-        """[Opus - v1.0 Multi-Doc]: OCR (PSM 3 + PSM 6 + Raw PSM 6) de uma única página de PDF."""
-        if pytesseract is None:
-            raise ImportError("pytesseract não instalado. Execute: pip install pytesseract")
+    def _ocr_pdf_page(self, page) -> Tuple[str, float]:
+        """Renderiza uma página de PDF em 300 DPI e executa o motor de OCR óptico."""
         zoom = 300 / 72
-        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
-        mode = "RGBA" if pix.alpha else "RGB"
-        img = Image.frombytes(mode, [pix.width, pix.height], pix.samples)
-        processed_img = self._preprocess_image(img)
-        try:
-            return self._run_multipass_ocr(img, processed_img)
-        except pytesseract.TesseractNotFoundError:
-            raise FileNotFoundError("O executável do Tesseract OCR não foi encontrado no Windows! Verifique as configurações.")
+        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+        img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+        return self._ocr_pil_image(img)
 
-    def _run_multipass_ocr(self, raw_img: Image.Image, processed_img: Image.Image) -> str:
+    def _ocr_pil_image(self, img: Image.Image) -> Tuple[str, float]:
+        """Executa RapidOCR (ou fallback Tesseract) sobre uma imagem PIL."""
+        rgb_img = img.convert("RGB")
+        engine, _ = get_rapidocr_engine()
+
+        if engine is not None:
+            img_np = np.array(rgb_img)
+            # RapidOCR espera BGR quando recebe np.ndarray
+            if cv2 is not None:
+                img_bgr = cv2.cvtColor(img_np, cv2.COLOR_RGB2BGR)
+            else:
+                img_bgr = img_np[:, :, ::-1].copy()
+
+            text, conf = self._run_rapidocr_with_orientation_check(engine, img_bgr)
+            if text.strip():
+                return text, conf
+
+        # Fallback secundário para Tesseract caso o RapidOCR não esteja disponível
+        return self._run_tesseract_fallback(rgb_img)
+
+    def _run_rapidocr_with_orientation_check(
+        self, engine: "RapidOCR", img_bgr: np.ndarray
+    ) -> Tuple[str, float]:
         """
-        # [Opus - RG/CNH Multi-Layout OCR]: Combina 3 leituras complementares:
-        # 1. Imagem alto-contraste em PSM 3 (layout geral)
-        # 2. Imagem alto-contraste em PSM 6 (caixas adjacentes de RG antigo/novo)
-        # 3. Imagem original sem filtro agressivo em PSM 6 (preserva CPF/Nome sobre fundo de segurança de CNH/RG)
+        Executa RapidOCR na orientação original (0°) com use_cls=False para medir a orientação real
+        no plano da página e verifica se o scan está deitado (90° / 270°) ou de cabeça para baixo (180°).
+        Ao avaliar as rotações candidatas com use_cls=False, apenas a orientação verdadeiramente em pé (0°)
+        obtém alta confiança, garantindo que as bounding boxes fiquem na ordem correta (topo -> rodapé).
         """
-        parts = []
-        text_std = pytesseract.image_to_string(processed_img, lang=self.lang)
-        parts.append(text_std)
+        res_0, _ = engine(img_bgr, use_cls=False)
+        vertical_ratio_0, mean_conf_0, quality_0 = self._evaluate_orientation_metrics(res_0 or [])
 
-        try:
-            text_block = pytesseract.image_to_string(processed_img, lang=self.lang, config="--psm 6")
-            if text_block.strip():
-                parts.append("=== SEGMENTAÇÃO EM BLOCO ===\n" + text_block)
-        except Exception:
-            pass
+        best_res = res_0
+        best_quality = quality_0
 
-        try:
-            text_raw_block = pytesseract.image_to_string(raw_img, lang=self.lang, config="--psm 6")
-            if text_raw_block.strip():
-                parts.append("=== LEITURA SUAVE (FUNDO DE SEGURANÇA) ===\n" + text_raw_block)
-        except Exception:
-            pass
+        # Se a página não teve leitura confiável em 0° (caixas verticais > 35%, confiança < 0.72 ou vazia),
+        # testa as rotações ortogonais (90°, 270° e 180°) com use_cls=False para achar o topo real da página.
+        if cv2 is not None and (not res_0 or vertical_ratio_0 > 0.35 or mean_conf_0 < 0.72):
+            candidates = (
+                cv2.ROTATE_90_CLOCKWISE,
+                cv2.ROTATE_90_COUNTERCLOCKWISE,
+                cv2.ROTATE_180,
+            )
+            for rot_code in candidates:
+                rotated_img = cv2.rotate(img_bgr, rot_code)
+                res_rot, _ = engine(rotated_img, use_cls=False)
+                if not res_rot:
+                    continue
+                v_ratio, m_conf, quality = self._evaluate_orientation_metrics(res_rot)
+                if quality > best_quality * 1.05:
+                    best_quality = quality
+                    best_res = res_rot
 
-        return "\n\n".join(parts)
+        if not best_res:
+            return "", 0.0
 
-    def _preprocess_image(self, img: Image.Image) -> Image.Image:
+        return self._reconstruct_spatial_lines(best_res)
+
+    @staticmethod
+    def _evaluate_orientation_metrics(ocr_result: list) -> Tuple[float, float, float]:
         """
-        Aplica filtros básicos (Grayscale, Contraste, Sharpen)
-        para melhorar a precisão do Tesseract.
+        Analisa a geometria das bounding boxes e scores do RapidOCR.
+        Retorna (proporcao_caixas_verticais, confianca_media_ponderada, score_qualidade_orientacao).
         """
-        # Converter para tons de cinza
+        if not ocr_result:
+            return 0.0, 0.0, 0.0
+
+        multi_char_boxes = 0
+        vertical_boxes = 0
+        weighted_score_sum = 0.0
+        total_chars = 0
+
+        for item in ocr_result:
+            box, text, score = item[0], str(item[1]).strip(), float(item[2])
+            if not text:
+                continue
+            n_chars = len(text)
+            weighted_score_sum += score * n_chars
+            total_chars += n_chars
+
+            if n_chars >= 4:
+                xs = [pt[0] for pt in box]
+                ys = [pt[1] for pt in box]
+                x_span = max(1.0, max(xs) - min(xs))
+                y_span = max(1.0, max(ys) - min(ys))
+                multi_char_boxes += 1
+                if y_span > 1.8 * x_span:
+                    vertical_boxes += 1
+
+        vertical_ratio = (vertical_boxes / multi_char_boxes) if multi_char_boxes > 0 else 0.0
+        mean_conf = (weighted_score_sum / total_chars) if total_chars > 0 else 0.0
+        horizontal_bonus = 1.0 - (0.65 * vertical_ratio)
+        quality = mean_conf * horizontal_bonus * min(total_chars, 250)
+        return vertical_ratio, mean_conf, quality
+
+    @staticmethod
+    def _reconstruct_spatial_lines(ocr_result: list) -> Tuple[str, float]:
+        """
+        Reconstrói o texto da página ordenando as bounding boxes de cima para baixo (eixo Y)
+        e agrupando caixas da mesma linha horizontal da esquerda para a direita (eixo X).
+        Caixas na mesma linha com espaçamento de coluna são unidas com ' | ', mantendo
+        rótulos e valores alinhados (ex: 'NOME: JOÃO DA SILVA | CPF: 123.456.789-00').
+        """
+        if not ocr_result:
+            return "", 0.0
+
+        parsed_boxes = []
+        weighted_conf_sum = 0.0
+        total_chars = 0
+
+        for item in ocr_result:
+            box, text, score = item[0], str(item[1]).strip(), float(item[2])
+            if not text:
+                continue
+
+            xs = [float(pt[0]) for pt in box]
+            ys = [float(pt[1]) for pt in box]
+            x_min, x_max = min(xs), max(xs)
+            y_min, y_max = min(ys), max(ys)
+            y_center = 0.5 * (y_min + y_max)
+            height = max(6.0, y_max - y_min)
+
+            parsed_boxes.append({
+                "x_min": x_min,
+                "x_max": x_max,
+                "y_min": y_min,
+                "y_max": y_max,
+                "y_center": y_center,
+                "height": height,
+                "text": text,
+                "score": score,
+            })
+
+            n_chars = len(text)
+            weighted_conf_sum += score * n_chars
+            total_chars += n_chars
+
+        if not parsed_boxes:
+            return "", 0.0
+
+        # Ordena inicialmente pelo centro vertical (y_center)
+        parsed_boxes.sort(key=lambda b: (b["y_center"], b["x_min"]))
+
+        # Agrupa em linhas visuais horizontais
+        lines: List[List[dict]] = []
+        for b in parsed_boxes:
+            if not lines:
+                lines.append([b])
+                continue
+
+            current_line = lines[-1]
+            line_mean_y = sum(x["y_center"] for x in current_line) / len(current_line)
+            line_mean_h = sum(x["height"] for x in current_line) / len(current_line)
+
+            # Se o centro vertical da caixa está dentro de 55% da altura média da linha atual,
+            # pertence à mesma linha visual
+            if abs(b["y_center"] - line_mean_y) <= 0.55 * max(line_mean_h, b["height"]):
+                current_line.append(b)
+            else:
+                lines.append([b])
+
+        output_lines: List[str] = []
+        for line in lines:
+            # Ordena da esquerda para a direita dentro da mesma linha
+            line.sort(key=lambda b: b["x_min"])
+            line_parts = [line[0]["text"]]
+            prev_box = line[0]
+
+            for curr_box in line[1:]:
+                gap = curr_box["x_min"] - prev_box["x_max"]
+                avg_h = 0.5 * (prev_box["height"] + curr_box["height"])
+                # Se a distância horizontal for maior que 1.2x a altura da fonte,
+                # separa com ' | ' (colunas adjacentes em RG/CNH/Tabelas)
+                if gap > 1.2 * avg_h:
+                    line_parts.append(" | " + curr_box["text"])
+                else:
+                    line_parts.append(" " + curr_box["text"])
+                prev_box = curr_box
+
+            output_lines.append("".join(line_parts))
+
+        mean_confidence = (weighted_conf_sum / total_chars) if total_chars > 0 else 0.0
+        return "\n".join(output_lines), round(mean_confidence, 4)
+
+    # ──────────────────────────────────────────────────────────────────
+    # Fallback Secundário (Tesseract)
+    # ──────────────────────────────────────────────────────────────────
+
+    def _run_tesseract_fallback(self, raw_img: Image.Image) -> Tuple[str, float]:
+        """Fallback caso o RapidOCR não esteja instalado no ambiente."""
+        if pytesseract is None:
+            raise ImportError("Nem RapidOCR nem pytesseract estão disponíveis.")
+        processed_img = self._preprocess_image(raw_img)
+        text = pytesseract.image_to_string(processed_img, lang=self.lang)
+        return text, 0.75
+
+    @staticmethod
+    def _preprocess_image(img: Image.Image) -> Image.Image:
         img = img.convert("L")
-        
-        # Aumentar contraste (ajuda a destacar o texto do fundo)
         enhancer = ImageEnhance.Contrast(img)
         img = enhancer.enhance(1.5)
-        
-        # Filtro de nitidez básico
         img = img.filter(ImageFilter.SHARPEN)
-        
         return img

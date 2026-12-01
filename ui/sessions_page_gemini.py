@@ -1,22 +1,13 @@
 """
-DocFiller — Aba de Sessões e Documentos (v1.1 — Estação de Verificação Manual)
-==============================================================================
-
-[Opus - v1.1 Sessions Redesign]:
-Implementa o novo layout de 4 colunas projetado pelo usuário para verificação manual:
-- Coluna 1 (SessionListPanel): Lista de sessões com ordem de criação fixa (seq_number),
-  data de criação e data da última alteração. O nome só muda manualmente.
-- Coluna 2 (SessionEntityPanel):
-    1. DADOS (atributos consolidados da Pessoa selecionada)
-    2. PESSOAS (titular, cônjuges, comprador e vendedor reconhecidos na sessão)
-    3. DOCUMENTOS (documentos pertencentes à Pessoa selecionada, sem exibir dados pessoais)
-    4. IMÓVEIS (imóveis reconhecidos na sessão)
-    5. DADOS IMÓVEL (atributos consolidados do Imóvel selecionado)
-    6. Rodapé com DATA DE CRIAÇÃO DA SESSÃO e DATA DA ÚLTIMA ALTERAÇÃO DA SESSÃO
-- Coluna 3 (AttachedDocsPanel): LISTA DOS DOCS. ANEXADOS na sessão (apenas tipo e arquivo,
-  sem mostrar informações pessoais).
-- Coluna 4 (DocumentPreviewWidget): PRÉVIA DO DOCUMENTO SELECIONADO (renderização PyMuPDF
-  com zoom/páginas, livre de tabelas de dados pessoais ao lado).
+DocFiller v2.0 — Aba de Sessões e Documentos (Layout Minimalista Adaptativo)
+============================================================================
+Implementa o layout aprovado no protótipo estilo Linear / Raycast:
+- Gaveta lateral retrátil de Sessões (recolhe com 1 clique ou Ctrl+B para dar
+  máxima largura aos Dados e à Prévia).
+- Barra de cabeçalho limpa da sessão ativa + botão Adicionar Documentos.
+- Split horizontal generoso (46% Dados com abas Pessoas / Imóveis / Todos os
+  Documentos | 54% Prévia limpa do documento sem dados pessoais sobrepostos).
+Zero emojis, zero abreviações, zero reticências.
 """
 
 from __future__ import annotations
@@ -27,30 +18,26 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import pymupdf
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtGui import QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
-    QScrollArea, QSplitter, QVBoxLayout, QWidget
+    QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget
 )
 
-from qfluentwidgets import BodyLabel, CardWidget, InfoBar, PushButton
+from qfluentwidgets import InfoBar
 
 sys.path.append(str(Path(__file__).parent.parent))
 from core.database_gemini import DatabaseManager
 from core.entity_resolver_gemini import EntityResolver
+from ui.theme_minimal import tokens, svg_icon, minimal_scrollbar_qss
 from ui.sessions import (
-    AttachedDocsPanel,
     SessionEntityPanel,
     SessionListPanel,
 )
 
 
 def resolve_doc_path(file_path: str) -> Optional[Path]:
-    """
-    [GEMINI]: Resolve o caminho de um documento armazenado no banco local.
-    Suporta caminhos absolutos e relativos à pasta raiz do DocFiller.
-    """
     if not file_path:
         return None
     p = Path(file_path)
@@ -66,19 +53,15 @@ def resolve_doc_path(file_path: str) -> Optional[Path]:
     return None
 
 
-# =====================================================================
-# COLUNA 4: Visualizador e Prévia Integrada de Documentos (sem dados pessoais)
-# =====================================================================
-class DocumentPreviewWidget(CardWidget):
+class DocumentPreviewWidget(QFrame):
     """
-    [GEMINI / Opus - v1.1 Sessions Redesign]:
-    Coluna 4 ('PRÉVIA DO DOCUMENTO SELECIONADO' do mockup).
-    Renderiza páginas com PyMuPDF em alta fidelidade com controles de página e zoom,
-    sem exibir informações pessoais junto ao documento.
+    Prévia limpa do documento selecionado (alta definição PyMuPDF, zoom, páginas,
+    abrir no Windows — totalmente livre de dados pessoais sobrepostos).
     """
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent=parent)
+        self.setObjectName("DocumentPreviewWidget")
         self.doc = None
         self.current_page: int = 0
         self.total_pages: int = 0
@@ -90,277 +73,229 @@ class DocumentPreviewWidget(CardWidget):
         self.resolved_path: Optional[Path] = None
         self.original_name: str = ""
         self.doc_type: str = ""
-
         self._init_ui()
 
     def _init_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(6)
+        t = tokens()
+        self.setStyleSheet(
+            f"QFrame#DocumentPreviewWidget {{ background: {t['surface_alt']}; border: none; }}"
+            + minimal_scrollbar_qss()
+        )
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        # Barra de ferramentas superior da prévia
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(6)
+        # Barra superior limpa de controles da prévia
+        toolbar = QFrame(self)
+        toolbar.setFixedHeight(44)
+        toolbar.setStyleSheet(
+            f"QFrame {{ background: {t['sidebar']}; border-bottom: 1px solid {t['border']}; }}"
+        )
+        tb_lay = QHBoxLayout(toolbar)
+        tb_lay.setContentsMargins(14, 0, 14, 0)
+        tb_lay.setSpacing(8)
 
-        self.lbl_doc_info = BodyLabel("📄 <b>PRÉVIA DO DOCUMENTO SELECIONADO</b>", self)
-        toolbar.addWidget(self.lbl_doc_info)
+        file_ico = QLabel(toolbar)
+        file_ico.setPixmap(svg_icon("file", t["fg_muted"], 15).pixmap(QSize(15, 15)))
+        file_ico.setStyleSheet("background: transparent; border: none;")
+        tb_lay.addWidget(file_ico)
 
-        toolbar.addStretch(1)
+        self.lbl_filename = QLabel("Nenhum documento selecionado", toolbar)
+        self.lbl_filename.setStyleSheet(
+            f"font-size: 12px; font-weight: 600; color: {t['fg']}; background: transparent; border: none;"
+        )
+        tb_lay.addWidget(self.lbl_filename, 1)
 
-        # Navegação de páginas
-        self.btn_prev_page = PushButton("◀", self)
-        self.btn_prev_page.setFixedSize(28, 26)
-        self.btn_prev_page.setToolTip("Página Anterior")
-        self.btn_prev_page.clicked.connect(self.prev_page)
-        self.btn_prev_page.setEnabled(False)
-        toolbar.addWidget(self.btn_prev_page)
+        ctrl_btn_qss = (
+            f"QPushButton {{ background: {t['card']}; color: {t['fg']}; border: 1px solid {t['border']}; "
+            f"border-radius: 5px; font-size: 12px; font-weight: 500; padding: 0 7px; }}"
+            f"QPushButton:hover {{ border-color: {t['primary']}; }}"
+            f"QPushButton:disabled {{ opacity: 0.4; }}"
+        )
 
-        self.lbl_page_counter = BodyLabel("Página 0 de 0", self)
-        self.lbl_page_counter.setStyleSheet("font-weight: 500; font-size: 12px;")
-        toolbar.addWidget(self.lbl_page_counter)
-
-        self.btn_next_page = PushButton("▶", self)
-        self.btn_next_page.setFixedSize(28, 26)
-        self.btn_next_page.setToolTip("Próxima Página")
-        self.btn_next_page.clicked.connect(self.next_page)
-        self.btn_next_page.setEnabled(False)
-        toolbar.addWidget(self.btn_next_page)
-
-        sep1 = QFrame(self)
-        sep1.setFrameShape(QFrame.VLine)
-        sep1.setFrameShadow(QFrame.Sunken)
-        toolbar.addWidget(sep1)
-
-        # Controles de Zoom
-        self.btn_zoom_out = PushButton("🔍 -", self)
-        self.btn_zoom_out.setFixedSize(44, 26)
-        self.btn_zoom_out.setToolTip("Reduzir Zoom (Ctrl + Roda)")
+        # Zoom
+        self.btn_zoom_out = QPushButton("", toolbar)
+        self.btn_zoom_out.setIcon(svg_icon("zoom-out", t["fg_muted"], 14))
+        self.btn_zoom_out.setFixedSize(28, 28)
+        self.btn_zoom_out.setCursor(Qt.PointingHandCursor)
+        self.btn_zoom_out.setToolTip("Diminuir zoom")
+        self.btn_zoom_out.setStyleSheet(ctrl_btn_qss)
         self.btn_zoom_out.clicked.connect(self.zoom_out)
-        self.btn_zoom_out.setEnabled(False)
-        toolbar.addWidget(self.btn_zoom_out)
+        tb_lay.addWidget(self.btn_zoom_out)
 
-        self.lbl_zoom = BodyLabel("100%", self)
+        self.lbl_zoom = QLabel("100%", toolbar)
         self.lbl_zoom.setFixedWidth(42)
         self.lbl_zoom.setAlignment(Qt.AlignCenter)
-        toolbar.addWidget(self.lbl_zoom)
+        self.lbl_zoom.setStyleSheet(
+            f"font-size: 11px; font-weight: 600; color: {t['fg_muted']}; background: transparent; border: none;"
+        )
+        tb_lay.addWidget(self.lbl_zoom)
 
-        self.btn_zoom_in = PushButton("🔍 +", self)
-        self.btn_zoom_in.setFixedSize(44, 26)
-        self.btn_zoom_in.setToolTip("Aumentar Zoom (Ctrl + Roda)")
+        self.btn_zoom_in = QPushButton("", toolbar)
+        self.btn_zoom_in.setIcon(svg_icon("zoom-in", t["fg_muted"], 14))
+        self.btn_zoom_in.setFixedSize(28, 28)
+        self.btn_zoom_in.setCursor(Qt.PointingHandCursor)
+        self.btn_zoom_in.setToolTip("Aumentar zoom")
+        self.btn_zoom_in.setStyleSheet(ctrl_btn_qss)
         self.btn_zoom_in.clicked.connect(self.zoom_in)
-        self.btn_zoom_in.setEnabled(False)
-        toolbar.addWidget(self.btn_zoom_in)
+        tb_lay.addWidget(self.btn_zoom_in)
 
-        self.btn_fit_width = PushButton("↔️ Ajustar", self)
-        self.btn_fit_width.setFixedSize(76, 26)
-        self.btn_fit_width.setToolTip("Ajustar visualização à largura do painel")
-        self.btn_fit_width.clicked.connect(self.fit_width)
-        self.btn_fit_width.setEnabled(False)
-        toolbar.addWidget(self.btn_fit_width)
+        # Paginação
+        self.btn_prev = QPushButton("", toolbar)
+        self.btn_prev.setIcon(svg_icon("chevron-left", t["fg_muted"], 14))
+        self.btn_prev.setFixedSize(28, 28)
+        self.btn_prev.setCursor(Qt.PointingHandCursor)
+        self.btn_prev.setToolTip("Página anterior")
+        self.btn_prev.setStyleSheet(ctrl_btn_qss)
+        self.btn_prev.clicked.connect(self.prev_page)
+        tb_lay.addWidget(self.btn_prev)
 
-        sep2 = QFrame(self)
-        sep2.setFrameShape(QFrame.VLine)
-        sep2.setFrameShadow(QFrame.Sunken)
-        toolbar.addWidget(sep2)
+        self.lbl_page = QLabel("Página 0 de 0", toolbar)
+        self.lbl_page.setStyleSheet(
+            f"font-size: 11px; color: {t['fg_muted']}; background: transparent; border: none; padding: 0 4px;"
+        )
+        tb_lay.addWidget(self.lbl_page)
 
-        self.btn_open_external = PushButton("📂 Abrir", self)
-        self.btn_open_external.setFixedHeight(26)
-        self.btn_open_external.setToolTip("Abrir documento no leitor padrão do Windows")
-        self.btn_open_external.clicked.connect(self.open_in_windows)
-        self.btn_open_external.setEnabled(False)
-        toolbar.addWidget(self.btn_open_external)
+        self.btn_next = QPushButton("", toolbar)
+        self.btn_next.setIcon(svg_icon("chevron-right", t["fg_muted"], 14))
+        self.btn_next.setFixedSize(28, 28)
+        self.btn_next.setCursor(Qt.PointingHandCursor)
+        self.btn_next.setToolTip("Próxima página")
+        self.btn_next.setStyleSheet(ctrl_btn_qss)
+        self.btn_next.clicked.connect(self.next_page)
+        tb_lay.addWidget(self.btn_next)
 
-        layout.addLayout(toolbar)
+        # Abrir no Windows
+        self.btn_open_ext = QPushButton("Abrir no Windows", toolbar)
+        self.btn_open_ext.setIcon(svg_icon("external", t["fg_muted"], 13))
+        self.btn_open_ext.setIconSize(QSize(13, 13))
+        self.btn_open_ext.setFixedHeight(28)
+        self.btn_open_ext.setCursor(Qt.PointingHandCursor)
+        self.btn_open_ext.setStyleSheet(ctrl_btn_qss)
+        self.btn_open_ext.clicked.connect(self.open_external)
+        tb_lay.addWidget(self.btn_open_ext)
 
-        # Área de scroll com a página renderizada
+        root.addWidget(toolbar)
+
+        # Canvas da prévia
         self.scroll_area = QScrollArea(self)
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setAlignment(Qt.AlignCenter)
         self.scroll_area.setFrameShape(QFrame.NoFrame)
-        self.scroll_area.setStyleSheet("""
-            QScrollArea {
-                background-color: rgba(128, 128, 128, 0.08);
-                border: 1px solid rgba(128, 128, 128, 0.18);
-                border-radius: 8px;
-            }
-        """)
+        self.scroll_area.setStyleSheet("QScrollArea { background: transparent; border: none; }")
 
-        self.image_container = QWidget()
-        img_box = QVBoxLayout(self.image_container)
-        img_box.setContentsMargins(12, 12, 12, 12)
-        img_box.setAlignment(Qt.AlignCenter)
+        self.image_label = QLabel("Selecione um documento à esquerda para visualizar a prévia", self.scroll_area)
+        self.image_label.setAlignment(Qt.AlignCenter)
+        self.image_label.setStyleSheet(f"color: {t['fg_muted']}; font-size: 13px; padding: 32px;")
+        self.scroll_area.setWidget(self.image_label)
+        root.addWidget(self.scroll_area, 1)
 
-        self.lbl_image = QLabel(self.image_container)
-        self.lbl_image.setAlignment(Qt.AlignCenter)
-        self.lbl_image.setText("PRÉVIA DO\nDOCUMENTO\nSELECIONADO")
-        self.lbl_image.setStyleSheet(
-            "color: #888; font-size: 16px; font-weight: 700; letter-spacing: 1px;"
-        )
-        img_box.addWidget(self.lbl_image)
-
-        self.scroll_area.setWidget(self.image_container)
-        layout.addWidget(self.scroll_area, 1)
+        self._update_controls_state()
 
     def load_document(self, file_path: str, original_name: str = "", doc_type: str = ""):
-        """Carrega e renderiza o documento selecionado."""
         self.close_document()
-
         self.file_path = file_path
         self.original_name = original_name or (Path(file_path).name if file_path else "")
         self.doc_type = doc_type
         self.resolved_path = resolve_doc_path(file_path)
 
-        if not self.resolved_path or not self.resolved_path.exists():
-            self._show_not_found(file_path)
+        if not self.resolved_path:
+            self.lbl_filename.setText(self.original_name or "Arquivo não localizado")
+            self.image_label.setText(f"Arquivo não encontrado no disco:\n{file_path}")
+            self._update_controls_state()
             return
 
+        self.lbl_filename.setText(self.original_name)
         try:
-            self.doc = pymupdf.open(str(self.resolved_path))
-            self.total_pages = len(self.doc)
+            ext = self.resolved_path.suffix.lower()
+            if ext == ".pdf":
+                self.doc = pymupdf.open(str(self.resolved_path))
+                self.total_pages = len(self.doc)
+            else:
+                self.doc = pymupdf.open(str(self.resolved_path))
+                self.total_pages = len(self.doc)
             self.current_page = 0
             self.zoom_factor = 1.0
-
-            badge = (
-                f"<span style='color: #009faa; font-weight: bold;'>[{self.doc_type}]</span>"
-                if self.doc_type else ""
-            )
-            self.lbl_doc_info.setText(f"📄 <b>{self.original_name}</b> {badge}")
-            self.btn_open_external.setEnabled(True)
-            self.btn_zoom_out.setEnabled(True)
-            self.btn_zoom_in.setEnabled(True)
-            self.btn_fit_width.setEnabled(True)
-
-            self.render_current_page()
-
+            self._render_current_page()
         except Exception as e:
-            self.lbl_image.setPixmap(QPixmap())
-            self.lbl_image.setText(f"⚠️ Erro ao abrir documento:\n{e}")
-            self.lbl_image.setStyleSheet("color: #d13438; font-size: 13px; padding: 20px;")
-            self._disable_controls()
-
-    def _show_not_found(self, file_path: str):
-        self.lbl_image.setPixmap(QPixmap())
-        self.lbl_image.setText(
-            f"⚠️ Documento não encontrado no disco local:\n{file_path}\n\n"
-            "Verifique se o arquivo ainda existe na pasta 'data/documents/'."
-        )
-        self.lbl_image.setStyleSheet("color: #d83b01; font-size: 13px; padding: 20px;")
-        self.lbl_doc_info.setText("📄 <i>Arquivo não encontrado</i>")
-        self._disable_controls()
-
-    def _disable_controls(self):
-        self.btn_prev_page.setEnabled(False)
-        self.btn_next_page.setEnabled(False)
-        self.btn_zoom_out.setEnabled(False)
-        self.btn_zoom_in.setEnabled(False)
-        self.btn_fit_width.setEnabled(False)
-        self.btn_open_external.setEnabled(False)
-        self.lbl_page_counter.setText("Página 0 de 0")
-
-    def render_current_page(self):
-        if not self.doc or self.current_page < 0 or self.current_page >= self.total_pages:
-            return
-        try:
-            page = self.doc[self.current_page]
-            target_dpi = int(max(60, min(300, 140 * self.zoom_factor)))
-            pix = page.get_pixmap(dpi=target_dpi)
-
-            fmt = QImage.Format_RGBA8888 if pix.alpha else QImage.Format_RGB888
-            qimg = QImage(pix.samples, pix.width, pix.height, pix.stride, fmt)
-            pixmap = QPixmap.fromImage(qimg)
-
-            self.lbl_image.setText("")
-            self.lbl_image.setPixmap(pixmap)
-            self.lbl_image.setStyleSheet("border: 1px solid rgba(0, 0, 0, 0.15); border-radius: 4px;")
-
-            self.lbl_page_counter.setText(f"Página {self.current_page + 1} de {self.total_pages}")
-            self.lbl_zoom.setText(f"{int(self.zoom_factor * 100)}%")
-            self.btn_prev_page.setEnabled(self.current_page > 0)
-            self.btn_next_page.setEnabled(self.current_page < self.total_pages - 1)
-        except Exception as e:
-            self.lbl_image.setText(f"⚠️ Erro ao renderizar página {self.current_page + 1}: {e}")
-
-    def prev_page(self):
-        if self.current_page > 0:
-            self.current_page -= 1
-            self.render_current_page()
-
-    def next_page(self):
-        if self.current_page < self.total_pages - 1:
-            self.current_page += 1
-            self.render_current_page()
-
-    def zoom_in(self):
-        if self.zoom_factor < self.max_zoom:
-            self.zoom_factor = min(self.max_zoom, round(self.zoom_factor + self.zoom_step, 2))
-            self.render_current_page()
-
-    def zoom_out(self):
-        if self.zoom_factor > self.min_zoom:
-            self.zoom_factor = max(self.min_zoom, round(self.zoom_factor - self.zoom_step, 2))
-            self.render_current_page()
-
-    def fit_width(self):
-        if not self.doc:
-            return
-        vw = self.scroll_area.viewport().width() - 40
-        if vw <= 100:
-            return
-        page = self.doc[self.current_page]
-        base_width_at_140dpi = page.rect.width * (140.0 / 72.0)
-        if base_width_at_140dpi > 0:
-            factor = vw / base_width_at_140dpi
-            self.zoom_factor = max(self.min_zoom, min(self.max_zoom, round(factor, 2)))
-            self.render_current_page()
-
-    def open_in_windows(self):
-        if self.resolved_path and self.resolved_path.is_file():
-            try:
-                os.startfile(str(self.resolved_path.resolve()))
-            except Exception as e:
-                QMessageBox.warning(self, "Aviso", f"Não foi possível abrir o arquivo externamente:\n{e}")
-
-    def wheelEvent(self, event):
-        if event.modifiers() == Qt.ControlModifier:
-            delta = event.angleDelta().y()
-            if delta > 0:
-                self.zoom_in()
-            elif delta < 0:
-                self.zoom_out()
-            event.accept()
-        else:
-            super().wheelEvent(event)
-
-    def clear_document(self):
-        self.close_document()
-        self.lbl_image.setPixmap(QPixmap())
-        self.lbl_image.setText("PRÉVIA DO\nDOCUMENTO\nSELECIONADO")
-        self.lbl_image.setStyleSheet(
-            "color: #888; font-size: 16px; font-weight: 700; letter-spacing: 1px;"
-        )
-        self.lbl_doc_info.setText("📄 <b>PRÉVIA DO DOCUMENTO SELECIONADO</b>")
-        self._disable_controls()
+            self.image_label.setText(f"Não foi possível renderizar a prévia:\n{e}")
+        self._update_controls_state()
 
     def close_document(self):
-        if self.doc:
+        if self.doc is not None:
             try:
                 self.doc.close()
             except Exception:
                 pass
             self.doc = None
+        self.total_pages = 0
+        self.current_page = 0
+
+    def clear_preview(self):
+        self.close_document()
+        self.file_path = None
+        self.resolved_path = None
+        self.lbl_filename.setText("Nenhum documento selecionado")
+        self.image_label.setPixmap(QPixmap())
+        self.image_label.setText("Selecione um documento à esquerda para visualizar a prévia")
+        self._update_controls_state()
+
+    def _render_current_page(self):
+        if not self.doc or self.total_pages <= 0:
+            return
+        page = self.doc.load_page(self.current_page)
+        mat = pymupdf.Matrix(1.6 * self.zoom_factor, 1.6 * self.zoom_factor)
+        pix = page.get_pixmap(matrix=mat, alpha=False)
+        img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888)
+        self.image_label.setPixmap(QPixmap.fromImage(img.copy()))
+        self.lbl_zoom.setText(f"{int(round(self.zoom_factor * 100))}%")
+        self.lbl_page.setText(f"Página {self.current_page + 1} de {self.total_pages}")
+
+    def _update_controls_state(self):
+        has_doc = self.doc is not None and self.total_pages > 0
+        self.btn_zoom_in.setEnabled(has_doc and self.zoom_factor < self.max_zoom)
+        self.btn_zoom_out.setEnabled(has_doc and self.zoom_factor > self.min_zoom)
+        self.btn_prev.setEnabled(has_doc and self.current_page > 0)
+        self.btn_next.setEnabled(has_doc and self.current_page < self.total_pages - 1)
+        self.btn_open_ext.setEnabled(self.resolved_path is not None)
+        if not has_doc:
+            self.lbl_page.setText("Página 0 de 0")
+            self.lbl_zoom.setText("100%")
+
+    def zoom_in(self):
+        if self.zoom_factor < self.max_zoom:
+            self.zoom_factor = round(min(self.max_zoom, self.zoom_factor + self.zoom_step), 2)
+            self._render_current_page()
+            self._update_controls_state()
+
+    def zoom_out(self):
+        if self.zoom_factor > self.min_zoom:
+            self.zoom_factor = round(max(self.min_zoom, self.zoom_factor - self.zoom_step), 2)
+            self._render_current_page()
+            self._update_controls_state()
+
+    def prev_page(self):
+        if self.current_page > 0:
+            self.current_page -= 1
+            self._render_current_page()
+            self._update_controls_state()
+
+    def next_page(self):
+        if self.current_page < self.total_pages - 1:
+            self.current_page += 1
+            self._render_current_page()
+            self._update_controls_state()
+
+    def open_external(self):
+        if self.resolved_path and self.resolved_path.is_file():
+            os.startfile(str(self.resolved_path))
 
 
-# =====================================================================
-# INTERFACE PRINCIPAL: SessionsPage (4 Colunas)
-# =====================================================================
 class SessionsPage(QWidget):
     """
-    [Opus - v1.1 Sessions Redesign]:
-    Estação de Verificação Manual em 4 Colunas:
-    Coluna 1: Sessões (ordem fixa de criação + datas)
-    Coluna 2: Dados (Pessoa) | Pessoas | Documentos (da Pessoa) | Imóveis | Dados Imóvel + Rodapé Datas
-    Coluna 3: Lista dos Docs. Anexados (todos os documentos da sessão, sem dados pessoais)
-    Coluna 4: Prévia do Documento Selecionado (sem dados pessoais)
+    Aba 'Sessões e Documentos' redesenhada no estilo Minimalista (Linear / Raycast):
+    - Gaveta retrátil de Sessões (col1_sessions)
+    - Workspace amplo com cabeçalho da sessão ativa e Split 2 metades (col2_entities | col4_preview)
     """
 
     resume_session_requested = Signal(int)
@@ -368,486 +303,396 @@ class SessionsPage(QWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent=parent)
         self.setObjectName("SessionsPage")
-
         self.db = DatabaseManager()
         self.resolver = EntityResolver(self.db)
+
         self.current_session_id: Optional[int] = None
+        self.current_person_id: Optional[int] = None
+        self.current_property_id: Optional[int] = None
+        self._sessions_cache = []
 
-        self.main_layout = QVBoxLayout(self)
-        self.main_layout.setContentsMargins(14, 14, 14, 14)
-        self.main_layout.setSpacing(8)
-
-        self._init_four_column_splitter()
+        self._init_ui()
+        self._connect_signals()
         self.load_sessions()
 
-    def _init_four_column_splitter(self):
+    def _init_ui(self):
+        t = tokens()
+        self.setStyleSheet(f"QWidget#SessionsPage {{ background-color: {t['bg']}; }}")
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # Splitter principal (Gaveta Sessões | Workspace)
         self.splitter = QSplitter(Qt.Horizontal, self)
-        self.splitter.setHandleWidth(6)
         self.splitter.setChildrenCollapsible(False)
+        self.splitter.setStyleSheet(
+            f"QSplitter::handle:horizontal {{ background: transparent; width: 1px; }}"
+        )
 
-        # Coluna 1: Sessões
+        # 1. Gaveta Retrátil de Sessões
         self.col1_sessions = SessionListPanel(self.splitter)
-        self.search_box = self.col1_sessions.search_box  # Compatibilidade com atalho Ctrl+F em app_gemini.py
-
-        # Coluna 2: Painel de Entidades (Dados / Pessoas / Documentos / Imóveis / Dados Imóvel / Datas)
-        self.col2_entities = SessionEntityPanel(self.splitter)
-
-        # Coluna 3: Lista dos Docs. Anexados
-        self.col3_attached = AttachedDocsPanel(self.splitter)
-
-        # Coluna 4: Prévia do Documento Selecionado
-        self.col4_preview = DocumentPreviewWidget(self.splitter)
-        self.col4_preview.setMinimumWidth(320)
-
+        self.search_box = self.col1_sessions.search_box  # Compatibilidade com Ctrl+F
         self.splitter.addWidget(self.col1_sessions)
-        self.splitter.addWidget(self.col2_entities)
-        self.splitter.addWidget(self.col3_attached)
-        self.splitter.addWidget(self.col4_preview)
 
-        self.splitter.setStretchFactor(0, 2)
-        self.splitter.setStretchFactor(1, 3)
-        self.splitter.setStretchFactor(2, 2)
-        self.splitter.setStretchFactor(3, 5)
-        self.splitter.setSizes([220, 350, 210, 500])
+        # 2. Container do Workspace (Cabeçalho da Sessão + Split Dados | Prévia)
+        workspace = QWidget(self.splitter)
+        ws_lay = QVBoxLayout(workspace)
+        ws_lay.setContentsMargins(0, 0, 0, 0)
+        ws_lay.setSpacing(0)
 
-        self.main_layout.addWidget(self.splitter, 1)
+        # Sub-cabeçalho da Sessão Ativa
+        sub_header = QFrame(workspace)
+        sub_header.setFixedHeight(48)
+        sub_header.setStyleSheet(
+            f"QFrame {{ background: {t['bg']}; border-bottom: 1px solid {t['border']}; }}"
+        )
+        sh_lay = QHBoxLayout(sub_header)
+        sh_lay.setContentsMargins(14, 0, 16, 0)
+        sh_lay.setSpacing(10)
 
-        # ── Conexões da Coluna 1 (Sessões) ──
+        self.btn_toggle_drawer = QPushButton("", sub_header)
+        self.btn_toggle_drawer.setIcon(svg_icon("sidebar", t["fg_muted"], 15))
+        self.btn_toggle_drawer.setIconSize(QSize(15, 15))
+        self.btn_toggle_drawer.setFixedSize(30, 30)
+        self.btn_toggle_drawer.setCursor(Qt.PointingHandCursor)
+        self.btn_toggle_drawer.setToolTip("Recolher ou expandir lista de sessões (Ctrl+B)")
+        self.btn_toggle_drawer.setStyleSheet(
+            f"QPushButton {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 6px; }}"
+            f"QPushButton:hover {{ border-color: {t['primary']}; }}"
+        )
+        self.btn_toggle_drawer.clicked.connect(self.toggle_sessions_drawer)
+        sh_lay.addWidget(self.btn_toggle_drawer)
+
+        self.lbl_active_session = QLabel("Nenhuma sessão selecionada", sub_header)
+        self.lbl_active_session.setStyleSheet(
+            f"font-size: 14px; font-weight: 600; color: {t['fg']}; background: transparent; border: none;"
+        )
+        sh_lay.addWidget(self.lbl_active_session)
+
+        self.lbl_session_docs_pill = QLabel("0 documentos", sub_header)
+        self.lbl_session_docs_pill.setStyleSheet(
+            f"font-size: 11px; font-weight: 500; color: {t['fg_muted']}; "
+            f"background: {t['card']}; border: 1px solid {t['border']}; border-radius: 10px; padding: 2px 9px;"
+        )
+        sh_lay.addWidget(self.lbl_session_docs_pill)
+
+        sh_lay.addStretch(1)
+
+        self.btn_add_docs_header = QPushButton("Adicionar Documentos", sub_header)
+        self.btn_add_docs_header.setIcon(svg_icon("upload", t["fg_muted"], 14))
+        self.btn_add_docs_header.setIconSize(QSize(14, 14))
+        self.btn_add_docs_header.setFixedHeight(30)
+        self.btn_add_docs_header.setCursor(Qt.PointingHandCursor)
+        self.btn_add_docs_header.setStyleSheet(
+            f"QPushButton {{ background: {t['card']}; color: {t['fg']}; border: 1px solid {t['border']}; "
+            f"border-radius: 6px; padding: 0 12px; font-size: 12px; font-weight: 500; }}"
+            f"QPushButton:hover {{ border-color: {t['primary']}; }}"
+        )
+        self.btn_add_docs_header.clicked.connect(self._on_add_docs_header_clicked)
+        sh_lay.addWidget(self.btn_add_docs_header)
+
+        ws_lay.addWidget(sub_header)
+
+        # Split Interno Generoso: Entidades/Dados (46%) | Prévia do Documento (54%)
+        self.workspace_splitter = QSplitter(Qt.Horizontal, workspace)
+        self.workspace_splitter.setChildrenCollapsible(False)
+        self.workspace_splitter.setStyleSheet(
+            f"QSplitter::handle:horizontal {{ background: transparent; width: 4px; }}"
+            f"QSplitter::handle:horizontal:hover {{ background: {t['primary_soft']}; }}"
+        )
+
+        self.col2_entities = SessionEntityPanel(self.workspace_splitter)
+        # Alias para compatibilidade com código/testes existentes
+        self.col3_attached = self.col2_entities.attached_docs_panel
+        self.col4_preview = DocumentPreviewWidget(self.workspace_splitter)
+
+        self.workspace_splitter.addWidget(self.col2_entities)
+        self.workspace_splitter.addWidget(self.col4_preview)
+        self.workspace_splitter.setSizes([470, 560])
+
+        ws_lay.addWidget(self.workspace_splitter, 1)
+        self.splitter.addWidget(workspace)
+        self.splitter.setSizes([255, 1020])
+
+        root.addWidget(self.splitter, 1)
+
+        # Atalho Ctrl+B para recolher/expandir a gaveta de sessões
+        self._shortcut_drawer = QShortcut(QKeySequence("Ctrl+B"), self)
+        self._shortcut_drawer.activated.connect(self.toggle_sessions_drawer)
+
+    def toggle_sessions_drawer(self):
+        self.col1_sessions.setVisible(self.col1_sessions.isHidden())
+
+    def _connect_signals(self):
         self.col1_sessions.session_selected.connect(self._on_session_selected)
-        self.col1_sessions.create_requested.connect(self.create_session_prompt)
-        self.col1_sessions.rename_requested.connect(self.rename_session_by_id)
-        self.col1_sessions.delete_requested.connect(self.delete_session_by_id)
-        self.col1_sessions.resume_requested.connect(self.resume_session_by_id)
-        self.col1_sessions.search_changed.connect(self._on_search_changed)
+        self.col1_sessions.create_requested.connect(self._on_create_session)
+        self.col1_sessions.rename_requested.connect(self._on_rename_session)
+        self.col1_sessions.delete_requested.connect(self._on_delete_session)
+        self.col1_sessions.resume_requested.connect(self.resume_session_requested.emit)
+        self.col1_sessions.search_changed.connect(self._on_search_sessions)
 
-        # ── Conexões da Coluna 2 (Pessoas / Imóveis / Atributos) ──
         self.col2_entities.person_selected.connect(self._on_person_selected)
         self.col2_entities.property_selected.connect(self._on_property_selected)
-        self.col2_entities.document_selected.connect(self._on_document_selected_from_person)
+        self.col2_entities.document_selected.connect(self._on_document_selected)
         self.col2_entities.person_override_saved.connect(self._on_person_override_saved)
         self.col2_entities.property_override_saved.connect(self._on_property_override_saved)
-        self.col2_entities.field_copied.connect(self._on_field_copied)
+        self.col2_entities.value_copied.connect(self._on_value_copied)
+        self.col2_entities.person_add_requested.connect(self._on_add_person)
+        self.col2_entities.person_rename_requested.connect(self._on_rename_person)
+        self.col2_entities.person_merge_requested.connect(self._on_merge_person)
+        self.col2_entities.person_delete_requested.connect(self._on_delete_person)
+        self.col2_entities.property_rename_requested.connect(self._on_rename_property)
+        self.col2_entities.property_delete_requested.connect(self._on_delete_property)
+        self.col2_entities.document_reassign_requested.connect(self._on_reassign_document)
+        self.col2_entities.document_delete_requested.connect(self._on_delete_document)
+        self.col2_entities.document_open_external_requested.connect(self._on_open_external)
 
-        self.col2_entities.add_person_requested.connect(self._add_person_manually)
-        self.col2_entities.rename_person_requested.connect(self._rename_person)
-        self.col2_entities.merge_person_requested.connect(self._merge_persons)
-        self.col2_entities.delete_person_requested.connect(self._delete_person)
-
-        self.col2_entities.add_property_requested.connect(self._add_property_manually)
-        self.col2_entities.rename_property_requested.connect(self._rename_property)
-        self.col2_entities.delete_property_requested.connect(self._delete_property)
-
-        self.col2_entities.reassign_doc_link_requested.connect(self._reassign_doc_link)
-        self.col2_entities.split_doc_to_new_person_requested.connect(self._split_doc_to_new_person)
-        self.col2_entities.delete_document_requested.connect(self._confirm_delete_document)
-        self.col2_entities.open_document_external_requested.connect(self._open_document_external)
-
-        # ── Conexões da Coluna 3 (Lista dos Docs Anexados) ──
-        self.col3_attached.document_selected.connect(self._on_document_selected_from_attached)
-        self.col3_attached.delete_document_requested.connect(self._confirm_delete_document)
-        self.col3_attached.open_document_external_requested.connect(self._open_document_external)
-        self.col3_attached.link_doc_to_person_requested.connect(self._link_doc_to_person)
-        self.col3_attached.link_doc_to_property_requested.connect(self._link_doc_to_property)
-
-    # ──────────────────────────────────────────────────────────────
-    # Carregamento e Sincronização de Sessões e Entidades
-    # ──────────────────────────────────────────────────────────────
+    def _on_add_docs_header_clicked(self):
+        if self.current_session_id is not None:
+            self.resume_session_requested.emit(self.current_session_id)
 
     def reload_all(self):
-        """Recarrega sessões, entidades e listas preservando a seleção atual."""
         self.load_sessions(target_session_id=self.current_session_id)
 
-    def load_sessions(self, target_session_id: Optional[int] = None):
-        search_term = self.col1_sessions.search_box.text().strip()
-        sessions = self.db.get_all_sessions(search=search_term)
+    def load_sessions(self, target_session_id: Optional[int] = None, query: str = ""):
+        sessions = self.db.get_all_sessions()
+        if query:
+            q_low = query.strip().lower()
+            sessions = [s for s in sessions if q_low in (s.get("name") or "").lower()]
 
-        if not sessions and not search_term:
-            self.db.get_or_create_default_session()
-            sessions = self.db.get_all_sessions()
-
-        chosen_sid = self.col1_sessions.populate_sessions(
-            sessions=sessions,
-            selected_session_id=target_session_id or self.current_session_id,
-        )
-        if chosen_sid is not None:
-            self._load_session_content(chosen_sid)
+        self._sessions_cache = sessions
+        chosen_id = self.col1_sessions.populate_sessions(sessions, selected_session_id=target_session_id)
+        if chosen_id is not None:
+            self._on_session_selected(chosen_id)
         else:
             self.current_session_id = None
-            self.col2_entities.set_session_dates(None, None)
+            self.lbl_active_session.setText("Nenhuma sessão encontrada")
+            self.lbl_session_docs_pill.setText("0 documentos")
             self.col2_entities.populate_persons([])
             self.col2_entities.populate_properties([])
-            self.col3_attached.populate_documents([])
-            self.col4_preview.clear_document()
+            self.col2_entities.set_all_documents([])
+            self.col4_preview.clear_preview()
 
-    def _on_search_changed(self, _text: str):
-        self.load_sessions(target_session_id=self.current_session_id)
+    def _on_search_sessions(self, text: str):
+        self.load_sessions(target_session_id=self.current_session_id, query=text)
 
     def _on_session_selected(self, session_id: int):
-        self._load_session_content(session_id)
-
-    def _load_session_content(
-        self,
-        session_id: int,
-        prefer_person_id: Optional[int] = None,
-        prefer_property_id: Optional[int] = None,
-        keep_preview_doc_id: Optional[int] = None,
-    ):
         self.current_session_id = session_id
-
-        # Garante que todas as extrações da sessão já tenham passado pelo EntityResolver
         self.resolver.ensure_session_resolved(session_id)
 
-        session_info = self.db.get_session(session_id)
-        if session_info:
-            self.col2_entities.set_session_dates(
-                session_info.get("created_at"),
-                session_info.get("updated_at"),
-            )
+        session_info = self.db.get_session(session_id) or {}
+        seq = session_info.get("seq_number") or session_id
+        name = session_info.get("name") or f"Sessão {seq}"
+        title_str = f"#{seq} — {name}" if not name.lower().startswith(f"sessão {seq}") else name
+        self.lbl_active_session.setText(title_str)
+        self.col2_entities.set_session_dates(session_info.get("created_at"), session_info.get("updated_at"))
 
-        # Carrega Pessoas e Imóveis da sessão
+        docs = self.db.get_session_extractions(session_id)
+        doc_word = "documento" if len(docs) == 1 else "documentos"
+        self.lbl_session_docs_pill.setText(f"{len(docs)} {doc_word}")
+        self.col2_entities.set_all_documents(docs)
+
         persons = self.db.get_session_persons(session_id)
-        properties = self.db.get_session_properties(session_id)
-        self.col3_attached.set_entities_context(persons, properties)
-
-        chosen_pid = self.col2_entities.populate_persons(persons, selected_person_id=prefer_person_id)
+        chosen_pid = self.col2_entities.populate_persons(persons, selected_person_id=self.current_person_id)
         if chosen_pid is not None:
-            self._refresh_person_view(chosen_pid)
+            self._on_person_selected(chosen_pid)
 
-        chosen_prid = self.col2_entities.populate_properties(properties, selected_property_id=prefer_property_id)
+        properties = self.db.get_session_properties(session_id)
+        chosen_prid = self.col2_entities.populate_properties(properties, selected_property_id=self.current_property_id)
         if chosen_prid is not None:
-            self._refresh_property_view(chosen_prid)
+            self._on_property_selected(chosen_prid)
 
-        # Carrega Lista dos Docs. Anexados (Coluna 3)
-        all_docs = self.db.get_session_extractions(session_id)
-        selected_doc = self.col3_attached.populate_documents(all_docs, selected_doc_id=keep_preview_doc_id)
-
-        if selected_doc is not None:
-            self._preview_document(selected_doc)
+        if docs:
+            self._on_document_selected(docs[0])
         else:
-            self.col4_preview.clear_document()
-
-    def _refresh_person_view(self, person_id: int):
-        """Atualiza o bloco 'DADOS' e o bloco 'DOCUMENTOS' para a Pessoa selecionada."""
-        fields = self.resolver.consolidate_person_data(person_id)
-        self.col2_entities.set_person_fields(fields)
-
-        person_docs = self.db.get_entity_extractions("PERSON", person_id)
-        self.col2_entities.populate_person_documents(person_docs)
-
-    def _refresh_property_view(self, property_id: int):
-        """Atualiza o bloco 'DADOS IMÓVEL' para o Imóvel selecionado."""
-        fields = self.resolver.consolidate_property_data(property_id)
-        self.col2_entities.set_property_fields(fields)
+            self.col4_preview.clear_preview()
 
     def _on_person_selected(self, person_id: int):
-        self._refresh_person_view(person_id)
+        self.current_person_id = person_id
+        fields = self.resolver.consolidate_person_data(person_id)
+        self.col2_entities.display_person_fields(fields)
+        p_docs = self.db.get_entity_extractions("PERSON", person_id)
+        self.col2_entities.populate_person_documents(p_docs)
 
     def _on_property_selected(self, property_id: int):
-        self._refresh_property_view(property_id)
-        # Se o imóvel possuir documento vinculado, exibe o primeiro na prévia
-        prop_docs = self.db.get_entity_extractions("PROPERTY", property_id)
-        if prop_docs:
-            self._preview_document(prop_docs[0])
-            self.col3_attached.select_document_by_id(prop_docs[0]["id"])
+        self.current_property_id = property_id
+        fields = self.resolver.consolidate_property_data(property_id)
+        self.col2_entities.display_property_fields(fields)
 
-    def _on_document_selected_from_person(self, doc_dict: Dict[str, Any]):
-        self._preview_document(doc_dict)
-        if doc_dict.get("id") is not None:
-            self.col3_attached.select_document_by_id(int(doc_dict["id"]))
-
-    def _on_document_selected_from_attached(self, doc_dict: Dict[str, Any]):
-        self._preview_document(doc_dict)
-
-    def _preview_document(self, doc_dict: Dict[str, Any]):
+    def _on_document_selected(self, doc_dict: Dict[str, Any]):
         self.col4_preview.load_document(
-            file_path=doc_dict.get("file_path", ""),
-            original_name=doc_dict.get("original_name", ""),
-            doc_type=doc_dict.get("document_type", ""),
+            file_path=doc_dict.get("saved_file_path") or "",
+            original_name=doc_dict.get("original_filename") or "",
+            doc_type=doc_dict.get("document_type") or "",
         )
 
-    # ──────────────────────────────────────────────────────────────
-    # Callbacks de Cópia e Overrides de Atributos (Pessoa / Imóvel)
-    # ──────────────────────────────────────────────────────────────
+    def _on_person_override_saved(self, person_id: int, field_key: str, new_value: object):
+        self.db.set_entity_override("PERSON", person_id, field_key, new_value)
+        if self.current_session_id is not None:
+            self.db.touch_session(self.current_session_id)
+            s = self.db.get_session(self.current_session_id) or {}
+            self.col2_entities.set_session_dates(s.get("created_at"), s.get("updated_at"))
+        self._on_person_selected(person_id)
 
-    def _on_field_copied(self, label: str, value: str):
+    def _on_property_override_saved(self, property_id: int, field_key: str, new_value: object):
+        self.db.set_entity_override("PROPERTY", property_id, field_key, new_value)
+        if self.current_session_id is not None:
+            self.db.touch_session(self.current_session_id)
+            s = self.db.get_session(self.current_session_id) or {}
+            self.col2_entities.set_session_dates(s.get("created_at"), s.get("updated_at"))
+        self._on_property_selected(property_id)
+
+    def _on_value_copied(self, label: str, value: str):
         InfoBar.success(
-            f"{label} copiado!",
-            f"'{value}' copiado para a área de transferência.",
+            title=f"{label} copiado",
+            content=value,
             duration=2000,
             parent=self,
         )
 
-    def _on_person_override_saved(self, person_id: int, field_key: str, new_val_or_none: object):
-        val_str = str(new_val_or_none) if new_val_or_none is not None else None
-        if self.db.set_entity_override("PERSON", person_id, field_key, val_str):
-            self._refresh_session_timestamps_and_entities(
-                prefer_person_id=person_id,
-                prefer_property_id=self.col2_entities.current_property_id,
-            )
-            msg = "Valor restaurado para o original extraído." if val_str is None else f"Alteração salva em '{field_key}'."
-            InfoBar.success("Dados Atualizados", msg, duration=2200, parent=self)
-
-    def _on_property_override_saved(self, property_id: int, field_key: str, new_val_or_none: object):
-        val_str = str(new_val_or_none) if new_val_or_none is not None else None
-        if self.db.set_entity_override("PROPERTY", property_id, field_key, val_str):
-            self._refresh_session_timestamps_and_entities(
-                prefer_person_id=self.col2_entities.current_person_id,
-                prefer_property_id=property_id,
-            )
-            msg = "Valor restaurado para o original extraído." if val_str is None else f"Alteração salva em '{field_key}'."
-            InfoBar.success("Dados do Imóvel Atualizados", msg, duration=2200, parent=self)
-
-    def _refresh_session_timestamps_and_entities(
-        self,
-        prefer_person_id: Optional[int] = None,
-        prefer_property_id: Optional[int] = None,
-    ):
-        """Atualiza lista de sessões (para refletir updated_at sem mudar ordem) e recarrega a sessão ativa."""
-        if not self.current_session_id:
-            return
-        search_term = self.col1_sessions.search_box.text().strip()
-        sessions = self.db.get_all_sessions(search=search_term)
-        self.col1_sessions.populate_sessions(sessions, selected_session_id=self.current_session_id)
-        self._load_session_content(
-            self.current_session_id,
-            prefer_person_id=prefer_person_id,
-            prefer_property_id=prefer_property_id,
-        )
-
-    # ──────────────────────────────────────────────────────────────
-    # Ações de Sessão (Criar, Renomear, Excluir, Retomar)
-    # ──────────────────────────────────────────────────────────────
-
-    def create_session_prompt(self):
+    def _on_create_session(self):
         next_seq = self.db.get_next_session_seq_number()
-        default_name = f"Sessão {next_seq}"
-        name, ok = QInputDialog.getText(
-            self,
-            "Nova Sessão",
-            "Nome da nova sessão (a ordem de criação será fixa):",
-            text=default_name,
-        )
+        name, ok = QInputDialog.getText(self, "Nova Sessão", "Nome da Sessão:", text=f"Sessão {next_seq}")
         if ok and name.strip():
-            new_id = self.db.create_session(name=name.strip())
-            self.load_sessions(target_session_id=new_id)
-            InfoBar.success("Sessão Criada", f"'{name.strip()}' criada com sucesso.", duration=2500, parent=self)
+            sid = self.db.create_session(name.strip())
+            self.load_sessions(target_session_id=sid)
 
-    def rename_session_by_id(self, session_id: int):
-        s_info = self.db.get_session(session_id)
-        if not s_info:
-            return
-        new_name, ok = QInputDialog.getText(
-            self,
-            "Renomear Sessão",
-            "Novo nome da sessão:",
-            text=s_info["name"],
-        )
+    def _on_rename_session(self, session_id: int):
+        s = self.db.get_session(session_id) or {}
+        cur_name = s.get("name") or ""
+        new_name, ok = QInputDialog.getText(self, "Renomear Sessão", "Novo nome da sessão:", text=cur_name)
         if ok and new_name.strip():
             self.db.rename_session(session_id, new_name.strip())
             self.load_sessions(target_session_id=session_id)
-            InfoBar.success("Renomeada", f"Sessão renomeada para '{new_name.strip()}'.", duration=2200, parent=self)
 
-    def delete_session_by_id(self, session_id: int):
-        s_info = self.db.get_session(session_id)
-        if not s_info:
-            return
-        reply = QMessageBox.question(
+    def _on_delete_session(self, session_id: int):
+        resp = QMessageBox.question(
             self,
             "Excluir Sessão",
-            f"Tem certeza que deseja excluir a sessão '{s_info['name']}' e todos os seus vínculos?\n\n"
-            "(A numeração das demais sessões permanecerá fixa.)",
+            "Deseja excluir permanentemente esta sessão e todos os documentos vinculados?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
-        if reply == QMessageBox.Yes:
+        if resp == QMessageBox.Yes:
             self.db.delete_session(session_id)
             self.current_session_id = None
             self.load_sessions()
-            InfoBar.warning("Sessão Excluída", f"'{s_info['name']}' foi removida.", duration=2500, parent=self)
 
-    def resume_session_by_id(self, session_id: int):
-        self.resume_session_requested.emit(session_id)
-
-    # ──────────────────────────────────────────────────────────────
-    # Ações de Pessoas, Imóveis e Documentos
-    # ──────────────────────────────────────────────────────────────
-
-    def _add_person_manually(self):
-        if not self.current_session_id:
+    def _on_add_person(self):
+        if self.current_session_id is None:
             return
-        name, ok = QInputDialog.getText(
-            self,
-            "Nova Pessoa",
-            "Nome da pessoa:",
-        )
+        name, ok = QInputDialog.getText(self, "Nova Pessoa", "Nome completo da pessoa:")
         if ok and name.strip():
-            pid = self.db.create_person(self.current_session_id, name.strip().upper())
-            self._refresh_session_timestamps_and_entities(prefer_person_id=pid)
+            pid = self.db.create_person(self.current_session_id, display_name=name.strip().upper())
+            self.db.touch_session(self.current_session_id)
+            self.current_person_id = pid
+            self._on_session_selected(self.current_session_id)
 
-    def _rename_person(self, person_id: int):
-        p = self.db.get_person(person_id)
-        if not p:
-            return
-        new_name, ok = QInputDialog.getText(
-            self,
-            "Renomear Pessoa",
-            "Nome de exibição da pessoa:",
-            text=p["display_name"],
-        )
+    def _on_rename_person(self, person_id: int):
+        new_name, ok = QInputDialog.getText(self, "Renomear Pessoa", "Novo nome de exibição:")
         if ok and new_name.strip():
-            self.db.rename_person(person_id, new_name.strip())
-            self._refresh_session_timestamps_and_entities(prefer_person_id=person_id)
+            self.db.rename_person(person_id, new_name.strip().upper())
+            if self.current_session_id is not None:
+                self.db.touch_session(self.current_session_id)
+                self._on_session_selected(self.current_session_id)
 
-    def _merge_persons(self, target_person_id: int, source_person_id: int):
-        t = self.db.get_person(target_person_id)
-        s = self.db.get_person(source_person_id)
-        if not t or not s:
+    def _on_merge_person(self, source_person_id: int):
+        if self.current_session_id is None:
             return
-        reply = QMessageBox.question(
-            self,
-            "Mesclar Pessoas",
-            f"Deseja unir todos os documentos e dados de '{s['display_name']}' dentro de '{t['display_name']}'?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if reply == QMessageBox.Yes:
-            self.db.merge_persons(target_person_id, source_person_id)
-            self._refresh_session_timestamps_and_entities(prefer_person_id=target_person_id)
-            InfoBar.success("Pessoas Mescladas", f"Dados unificados em '{t['display_name']}'.", duration=2500, parent=self)
+        persons = [p for p in self.db.get_session_persons(self.current_session_id) if p["id"] != source_person_id]
+        if not persons:
+            return
+        labels = [f"{p['display_name']} (ID {p['id']})" for p in persons]
+        chosen, ok = QInputDialog.getItem(self, "Mesclar Pessoa", "Mesclar documentos com:", labels, 0, False)
+        if ok and chosen:
+            target = persons[labels.index(chosen)]
+            self.db.merge_persons(target["id"], source_person_id)
+            self.db.touch_session(self.current_session_id)
+            self.current_person_id = target["id"]
+            self._on_session_selected(self.current_session_id)
 
-    def _delete_person(self, person_id: int):
-        p = self.db.get_person(person_id)
-        if not p:
-            return
-        reply = QMessageBox.question(
+    def _on_delete_person(self, person_id: int):
+        resp = QMessageBox.question(
             self,
             "Excluir Pessoa",
-            f"Deseja remover '{p['display_name']}' da lista de pessoas desta sessão?\n"
-            "(Os documentos anexados continuarão na sessão.)",
+            "Deseja remover esta pessoa da sessão? Os documentos anexados permanecem na sessão.",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
-        if reply == QMessageBox.Yes:
+        if resp == QMessageBox.Yes:
             self.db.delete_person(person_id)
-            self._refresh_session_timestamps_and_entities()
+            if self.current_session_id is not None:
+                self.db.touch_session(self.current_session_id)
+                self.current_person_id = None
+                self._on_session_selected(self.current_session_id)
 
-    def _add_property_manually(self):
-        if not self.current_session_id:
-            return
-        label, ok = QInputDialog.getText(
-            self,
-            "Novo Imóvel",
-            "Endereço ou identificação do imóvel:",
-        )
-        if ok and label.strip():
-            pr_id = self.db.create_property(self.current_session_id, label.strip().upper())
-            self._refresh_session_timestamps_and_entities(prefer_property_id=pr_id)
-
-    def _rename_property(self, property_id: int):
-        pr = self.db.get_property(property_id)
-        if not pr:
-            return
-        new_label, ok = QInputDialog.getText(
-            self,
-            "Renomear Imóvel",
-            "Endereço / identificação do imóvel:",
-            text=pr["label"],
-        )
+    def _on_rename_property(self, property_id: int):
+        new_label, ok = QInputDialog.getText(self, "Renomear Imóvel", "Novo rótulo do imóvel:")
         if ok and new_label.strip():
-            self.db.rename_property(property_id, new_label.strip())
-            self._refresh_session_timestamps_and_entities(prefer_property_id=property_id)
+            self.db.rename_property(property_id, new_label.strip().upper())
+            if self.current_session_id is not None:
+                self.db.touch_session(self.current_session_id)
+                self._on_session_selected(self.current_session_id)
 
-    def _delete_property(self, property_id: int):
-        pr = self.db.get_property(property_id)
-        if not pr:
-            return
-        reply = QMessageBox.question(
+    def _on_delete_property(self, property_id: int):
+        resp = QMessageBox.question(
             self,
             "Excluir Imóvel",
-            f"Deseja remover o imóvel '{pr['label']}' desta sessão?\n"
-            "(Os documentos anexados continuarão na sessão.)",
+            "Deseja remover este imóvel da sessão?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
-        if reply == QMessageBox.Yes:
+        if resp == QMessageBox.Yes:
             self.db.delete_property(property_id)
-            self._refresh_session_timestamps_and_entities()
+            if self.current_session_id is not None:
+                self.db.touch_session(self.current_session_id)
+                self.current_property_id = None
+                self._on_session_selected(self.current_session_id)
 
-    def _reassign_doc_link(self, link_id: int, new_person_id: int):
-        if self.db.reassign_extraction_link(link_id, new_person_id):
-            self._refresh_session_timestamps_and_entities(prefer_person_id=new_person_id)
-            InfoBar.success("Documento Reatribuído", "O documento foi movido para a pessoa selecionada.", duration=2200, parent=self)
-
-    def _split_doc_to_new_person(self, link_id: int, _extraction_id: int):
-        if not self.current_session_id:
+    def _on_reassign_document(self, extraction_id: int):
+        if self.current_session_id is None:
             return
-        name, ok = QInputDialog.getText(
-            self,
-            "Separar em Nova Pessoa",
-            "Nome da nova pessoa para este documento:",
-        )
-        if ok and name.strip():
-            new_pid = self.db.create_person(self.current_session_id, name.strip().upper())
-            self.db.reassign_extraction_link(link_id, new_pid)
-            self._refresh_session_timestamps_and_entities(prefer_person_id=new_pid)
-            InfoBar.success("Documento Separado", f"Vinculado à nova pessoa '{name.strip().upper()}'.", duration=2500, parent=self)
-
-    def _link_doc_to_person(self, extraction_id: int, person_id: int):
-        self.db.add_extraction_link(
-            extraction_id=extraction_id,
-            entity_type="PERSON",
-            entity_id=person_id,
-            role="TITULAR",
-            json_path="documento.pessoa",
-        )
-        if self.current_session_id:
-            self.db.touch_session(self.current_session_id)
-        self._refresh_session_timestamps_and_entities(prefer_person_id=person_id)
-        InfoBar.success("Documento Vinculado", "Documento associado à pessoa selecionada.", duration=2000, parent=self)
-
-    def _link_doc_to_property(self, extraction_id: int, property_id: int):
-        self.db.add_extraction_link(
-            extraction_id=extraction_id,
-            entity_type="PROPERTY",
-            entity_id=property_id,
-            role="IMOVEL",
-            json_path="documento.imovel",
-        )
-        if self.current_session_id:
-            self.db.touch_session(self.current_session_id)
-        self._refresh_session_timestamps_and_entities(prefer_property_id=property_id)
-        InfoBar.success("Documento Vinculado", "Documento associado ao imóvel selecionado.", duration=2000, parent=self)
-
-    def _confirm_delete_document(self, doc_dict: Dict[str, Any]):
-        doc_id = doc_dict.get("id")
-        if doc_id is None:
+        persons = self.db.get_session_persons(self.current_session_id)
+        if not persons:
             return
-        file_name = doc_dict.get("original_name") or f"ID {doc_id}"
-        doc_type = doc_dict.get("document_type") or "OUTROS"
+        labels = [f"{p['display_name']} (ID {p['id']})" for p in persons]
+        chosen, ok = QInputDialog.getItem(self, "Reatribuir Documento", "Vincular documento à pessoa:", labels, 0, False)
+        if ok and chosen:
+            target = persons[labels.index(chosen)]
+            links = self.db.get_session_links(self.current_session_id)
+            person_links = [
+                lk for lk in links
+                if lk.get("extraction_id") == extraction_id and lk.get("entity_type") == "PERSON"
+            ]
+            if person_links:
+                self.db.reassign_extraction_link(person_links[0]["id"], target["id"])
+            else:
+                self.db.add_extraction_link(
+                    extraction_id=extraction_id,
+                    entity_type="PERSON",
+                    entity_id=target["id"],
+                    role="TITULAR",
+                    json_path="pessoa",
+                )
+            self.db.touch_session(self.current_session_id)
+            self._on_session_selected(self.current_session_id)
 
-        reply = QMessageBox.question(
+    def _on_delete_document(self, extraction_id: int):
+        resp = QMessageBox.question(
             self,
             "Excluir Documento",
-            f"Tem certeza que deseja excluir o documento '{file_name}' ({doc_type}) desta sessão?",
+            "Deseja excluir permanentemente este documento da sessão?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
-        if reply == QMessageBox.Yes:
-            if self.db.delete_extraction(int(doc_id)):
-                self.col4_preview.clear_document()
-                self._refresh_session_timestamps_and_entities(
-                    prefer_person_id=self.col2_entities.current_person_id,
-                    prefer_property_id=self.col2_entities.current_property_id,
-                )
-                InfoBar.warning("Documento Excluído", f"'{file_name}' foi removido da sessão.", duration=2500, parent=self)
+        if resp == QMessageBox.Yes:
+            self.db.delete_extraction(extraction_id)
+            if self.current_session_id is not None:
+                self.db.touch_session(self.current_session_id)
+                self._on_session_selected(self.current_session_id)
 
-    def _open_document_external(self, doc_dict: Dict[str, Any]):
-        fp = doc_dict.get("file_path") or ""
-        resolved = resolve_doc_path(fp)
+    def _on_open_external(self, saved_path: str):
+        resolved = resolve_doc_path(saved_path)
         if resolved and resolved.is_file():
-            try:
-                os.startfile(str(resolved.resolve()))
-            except Exception as e:
-                QMessageBox.warning(self, "Aviso", f"Não foi possível abrir o arquivo externamente:\n{e}")
-        else:
-            QMessageBox.warning(self, "Arquivo não encontrado", f"Caminho não localizado:\n{fp}")
+            os.startfile(str(resolved))

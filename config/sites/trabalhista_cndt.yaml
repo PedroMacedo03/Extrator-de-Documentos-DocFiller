@@ -1,0 +1,10 @@
+id: trabalhista_cndt
+name: Trabalhista (CNDT — TST)
+url: https://cndt-certidao.tst.jus.br/inicio.faces
+engine: embedded
+billing: gratuito
+scope: pessoa
+category: tribunal
+requires_auth: false
+notes: Certidão Negativa de Débitos Trabalhistas (TST).
+mappings: []

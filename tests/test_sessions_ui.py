@@ -69,15 +69,22 @@ def test_sessions_page_four_columns():
 
         page.load_sessions(target_session_id=s1)
 
-        # Verifica as 4 colunas no QSplitter
-        assert page.splitter.count() == 4
-        # Verifica os splitters verticais de redimensionamento dinâmico na Coluna 2
-        assert page.col2_entities.domain_splitter.count() == 2
-        assert page.col2_entities.persons_splitter.count() == 3  # 1: PESSOAS -> 2: DADOS -> 3: DOCUMENTOS
-        assert page.col2_entities.properties_splitter.count() == 2  # 4: IMÓVEIS -> 5: DADOS IMÓVEL
+        # Verifica o layout adaptativo (Gaveta Sessões retrátil + Workspace Dados|Prévia)
+        assert page.splitter.count() == 2
+        assert page.workspace_splitter.count() == 2
+        assert page.col2_entities.stack.count() == 3  # Abas: Pessoas | Imóveis | Todos os Documentos
+        assert page.col2_entities.persons_splitter.count() == 3  # Pessoas -> Dados Consolidados -> Documentos
+        assert page.col2_entities.properties_splitter.count() == 2  # Imóveis -> Dados do Imóvel
         assert page.col2_entities.persons_list.count() == 2  # Carlos (comprador/titular) + Marcos (vendedor)
         assert page.col2_entities.properties_list.count() == 1  # AV BRASIL, 500
         assert page.col3_attached.docs_list.count() == 2  # RG + ESCRITURA
+
+        # Verifica recolhimento da gaveta de sessões
+        assert page.col1_sessions.isHidden() is False
+        page.toggle_sessions_drawer()
+        assert page.col1_sessions.isHidden() is True
+        page.toggle_sessions_drawer()
+        assert page.col1_sessions.isHidden() is False
 
         # Verifica que o CPF consolidado de Carlos está exibido no bloco DADOS
         cpf_row = page.col2_entities.person_field_rows["cpf"]

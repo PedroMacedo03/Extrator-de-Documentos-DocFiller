@@ -1,178 +1,158 @@
 """
-DocFiller — Coluna 3: Lista dos Documentos Anexados na Sessão
-=============================================================
-
-[Opus - v1.1 Sessions Redesign]:
-Implementa a Coluna 3 ('LISTA DOS DOCUMENTOS ANEXADOS'):
-- Lista todos os documentos enviados na sessão ativa.
-- NÃO exibe nenhuma informação pessoal (apenas o tipo do documento e o nome do arquivo).
-- Clicar em qualquer documento carrega-o imediatamente na Prévia (Coluna 4).
-- Sem abreviações e sem reticências.
+DocFiller v2.0 — Painel de Todos os Documentos Anexados (Estilo Linear / Raycast)
+=================================================================================
+Exibe todos os documentos anexados na sessão atual sem sobrepor dados pessoais.
+Zero emojis, zero abreviações, zero reticências.
 """
 
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QSize
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QListWidgetItem, QMenu, QPushButton,
-    QVBoxLayout, QWidget
+    QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu,
+    QPushButton, QVBoxLayout, QWidget
 )
 
-from qfluentwidgets import CardWidget, ListWidget
-
+from ui.theme_minimal import tokens, svg_icon, minimal_scrollbar_qss
 from .entity_panel import format_doc_type_label
 
 
-class AttachedDocsPanel(CardWidget):
-    """
-    Coluna 3: Lista de todos os documentos anexados na sessão (sem dados pessoais).
-    """
+class _AttachedDocItemWidget(QFrame):
+    """Linha limpa de documento anexado com tipo por extenso, arquivo e botão Excluir."""
 
-    document_selected = Signal(dict)                        # extraction dict
-    delete_document_requested = Signal(dict)                # extraction dict
-    open_document_external_requested = Signal(dict)         # extraction dict
-    link_doc_to_person_requested = Signal(int, int)         # (extraction_id, person_id)
-    link_doc_to_property_requested = Signal(int, int)       # (extraction_id, property_id)
+    delete_clicked = Signal(int)
+
+    def __init__(self, doc_id: int, doc_type: str, original_name: str, parent=None):
+        super().__init__(parent)
+        self.doc_id = doc_id
+        t = tokens()
+        self.setStyleSheet("QFrame { background: transparent; border: none; }")
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 8, 10, 8)
+        lay.setSpacing(10)
+
+        icon_lbl = QLabel(self)
+        icon_lbl.setPixmap(svg_icon("file", t["fg_muted"], 16).pixmap(QSize(16, 16)))
+        icon_lbl.setFixedSize(20, 20)
+        icon_lbl.setStyleSheet("background: transparent;")
+        lay.addWidget(icon_lbl)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(2)
+
+        lbl_type = QLabel(format_doc_type_label(doc_type), self)
+        lbl_type.setStyleSheet(f"font-weight: 600; font-size: 12px; color: {t['fg']}; background: transparent;")
+        text_col.addWidget(lbl_type)
+
+        lbl_name = QLabel(original_name, self)
+        lbl_name.setStyleSheet(f"font-size: 11px; color: {t['fg_muted']}; background: transparent;")
+        text_col.addWidget(lbl_name)
+
+        lay.addLayout(text_col, 1)
+
+        btn_del = QPushButton("Excluir", self)
+        btn_del.setIcon(svg_icon("trash", t["error"], 12))
+        btn_del.setIconSize(QSize(12, 12))
+        btn_del.setFixedHeight(26)
+        btn_del.setCursor(Qt.PointingHandCursor)
+        btn_del.setToolTip("Excluir documento permanentemente desta sessão")
+        btn_del.setStyleSheet(
+            f"QPushButton {{ border: 1px solid {t['border']}; background: {t['card']}; "
+            f"color: {t['error']}; border-radius: 5px; font-size: 11px; font-weight: 500; padding: 0 8px; }}"
+            f"QPushButton:hover {{ border-color: {t['error']}; background: {t['error_soft']}; }}"
+        )
+        btn_del.clicked.connect(lambda: self.delete_clicked.emit(self.doc_id))
+        lay.addWidget(btn_del)
+
+
+class AttachedDocsPanel(QFrame):
+    """Lista de todos os documentos anexados na sessão (sem exibir dados pessoais)."""
+
+    document_selected = Signal(dict)
+    document_delete_requested = Signal(int)
+    document_open_external_requested = Signal(str)
+    document_reassign_requested = Signal(int)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setMinimumWidth(205)
+        self.setObjectName("AttachedDocsPanel")
         self._docs_cache: List[Dict[str, Any]] = []
-        self._persons_cache: List[Dict[str, Any]] = []
-        self._properties_cache: List[Dict[str, Any]] = []
         self._init_ui()
 
     def _init_ui(self):
+        t = tokens()
+        self.setStyleSheet("QFrame#AttachedDocsPanel { background: transparent; border: none; }" + minimal_scrollbar_qss())
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(6)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
 
-        # Cabeçalho "LISTA DOS DOCUMENTOS ANEXADOS" (sem abreviação)
-        header_frame = QFrame(self)
-        header_frame.setStyleSheet(
-            "QFrame { background-color: rgba(0, 159, 170, 0.14); "
-            "border-top: 1px solid rgba(128, 128, 128, 0.35); "
-            "border-bottom: 1px solid rgba(128, 128, 128, 0.35); }"
+        header_row = QHBoxLayout()
+        lbl_info = QLabel("Todos os documentos anexados na sessão. Clique em um item para abrir na prévia.", self)
+        lbl_info.setWordWrap(True)
+        lbl_info.setStyleSheet(f"font-size: 12px; color: {t['fg_muted']}; background: transparent;")
+        header_row.addWidget(lbl_info, 1)
+
+        self.lbl_count = QLabel("0 documentos", self)
+        self.lbl_count.setStyleSheet(
+            f"font-size: 11px; font-weight: 600; color: {t['fg_muted']}; "
+            f"background: {t['surface_alt']}; border: 1px solid {t['border']}; border-radius: 10px; padding: 2px 8px;"
         )
-        header_lay = QVBoxLayout(header_frame)
-        header_lay.setContentsMargins(6, 5, 6, 5)
-        header_lay.setSpacing(1)
+        header_row.addWidget(self.lbl_count)
+        layout.addLayout(header_row)
 
-        self.lbl_header = QLabel("LISTA DOS DOCUMENTOS\nANEXADOS", header_frame)
-        self.lbl_header.setAlignment(Qt.AlignCenter)
-        self.lbl_header.setStyleSheet(
-            "font-weight: 700; font-size: 11px; letter-spacing: 0.5px; border: none; background: transparent;"
+        card = QFrame(self)
+        card.setObjectName("AttachedDocsCard")
+        card.setStyleSheet(
+            f"QFrame#AttachedDocsCard {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 10px; }}"
         )
-        header_lay.addWidget(self.lbl_header)
-        layout.addWidget(header_frame)
+        card_lay = QVBoxLayout(card)
+        card_lay.setContentsMargins(4, 4, 4, 4)
 
-        # Lista de documentos anexados
-        self.docs_list = ListWidget(self)
+        self.docs_list = QListWidget(card)
         self.docs_list.setSpacing(2)
+        self.docs_list.setFrameShape(QFrame.NoFrame)
         self.docs_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.docs_list.customContextMenuRequested.connect(self._show_context_menu)
         self.docs_list.itemClicked.connect(self._on_item_clicked)
-        layout.addWidget(self.docs_list, 1)
-
-        # Barra inferior com botão excluir documento selecionado
-        bottom_row = QHBoxLayout()
-        bottom_row.setContentsMargins(2, 0, 2, 0)
-        bottom_row.setSpacing(4)
-
-        self.lbl_count = QLabel("0 documentos", self)
-        self.lbl_count.setStyleSheet("font-size: 11px; color: #888;")
-        bottom_row.addWidget(self.lbl_count, 1)
-
-        self.btn_delete_doc = QPushButton("🗑️ Excluir", self)
-        self.btn_delete_doc.setFixedHeight(26)
-        self.btn_delete_doc.setCursor(Qt.PointingHandCursor)
-        self.btn_delete_doc.setToolTip("Excluir documento selecionado da sessão")
-        self.btn_delete_doc.setStyleSheet(
-            "QPushButton { padding: 2px 8px; border: 1px solid rgba(209, 52, 56, 0.45); "
-            "background: rgba(209, 52, 56, 0.12); border-radius: 4px; font-size: 11px; }"
-            "QPushButton:hover { background: rgba(209, 52, 56, 0.28); }"
+        self.docs_list.setStyleSheet(
+            f"QListWidget {{ background: transparent; border: none; outline: none; }}"
+            f"QListWidget::item {{ background: transparent; border-radius: 7px; }}"
+            f"QListWidget::item:hover {{ background: {t['card_hover']}; }}"
+            f"QListWidget::item:selected {{ background: {t['primary_soft']}; }}"
         )
-        self.btn_delete_doc.clicked.connect(self._delete_selected_doc)
-        bottom_row.addWidget(self.btn_delete_doc)
+        card_lay.addWidget(self.docs_list)
+        layout.addWidget(card, 1)
 
-        layout.addLayout(bottom_row)
-
-    def set_entities_context(
-        self,
-        persons: List[Dict[str, Any]],
-        properties: List[Dict[str, Any]],
-    ):
-        """Atualiza cache de Pessoas e Imóveis da sessão para o menu de vinculação manual."""
-        self._persons_cache = persons
-        self._properties_cache = properties
-
-    def populate_documents(
-        self,
-        docs: List[Dict[str, Any]],
-        selected_doc_id: Optional[int] = None,
-    ) -> Optional[Dict[str, Any]]:
-        """
-        Preenche a lista de documentos anexados exibindo apenas a ordem, o tipo
-        e o nome do arquivo (sem nenhuma informação pessoal).
-        """
+    def populate_documents(self, docs: List[Dict[str, Any]]):
         self._docs_cache = docs
-        self.docs_list.blockSignals(True)
         self.docs_list.clear()
-        doc_word = "documento" if len(docs) == 1 else "documentos"
-        self.lbl_count.setText(f"{len(docs)} {doc_word}")
+        total = len(docs)
+        doc_word = "documento" if total == 1 else "documentos"
+        self.lbl_count.setText(f"{total} {doc_word}")
 
-        if not docs:
-            empty_item = QListWidgetItem("Nenhum documento anexado")
-            empty_item.setFlags(Qt.NoItemFlags)
-            self.docs_list.addItem(empty_item)
-            self.docs_list.blockSignals(False)
-            return None
+        for d in docs:
+            doc_id = d["id"]
+            doc_type = d.get("document_type") or "OUTROS"
+            orig_name = d.get("original_filename") or "Documento"
 
-        target_row = 0
-        for idx, d in enumerate(docs):
-            dtype_label = format_doc_type_label(d.get("document_type") or "")
-            fname = d.get("original_name") or f"Documento {idx + 1}"
-            item_text = f"{idx + 1}. {dtype_label}\n    {fname}"
-            item = QListWidgetItem(item_text)
+            item = QListWidgetItem()
             item.setData(Qt.UserRole, d)
-            item.setToolTip(
-                f"<b>#{idx + 1} — {dtype_label}</b><br>"
-                f"Arquivo: {fname}<br>"
-                "<i>Clique para visualizar na prévia ao lado</i>"
-            )
+            item.setSizeHint(QSize(260, 52))
+            widget = _AttachedDocItemWidget(doc_id, doc_type, orig_name, self.docs_list)
+            widget.delete_clicked.connect(self.document_delete_requested.emit)
             self.docs_list.addItem(item)
-            if selected_doc_id is not None and d.get("id") == selected_doc_id:
-                target_row = idx
-
-        self.docs_list.setCurrentRow(target_row)
-        self.docs_list.blockSignals(False)
-        return docs[target_row]
-
-    def select_document_by_id(self, doc_id: int):
-        self.docs_list.blockSignals(True)
-        for i in range(self.docs_list.count()):
-            item = self.docs_list.item(i)
-            d = item.data(Qt.UserRole)
-            if isinstance(d, dict) and d.get("id") == doc_id:
-                self.docs_list.setCurrentRow(i)
-                break
-        self.docs_list.blockSignals(False)
+            self.docs_list.setItemWidget(item, widget)
 
     def _on_item_clicked(self, item: QListWidgetItem):
         doc_dict = item.data(Qt.UserRole)
         if isinstance(doc_dict, dict):
             self.document_selected.emit(doc_dict)
-
-    def _delete_selected_doc(self):
-        item = self.docs_list.currentItem()
-        if not item:
-            return
-        doc_dict = item.data(Qt.UserRole)
-        if isinstance(doc_dict, dict):
-            self.delete_document_requested.emit(doc_dict)
 
     def _show_context_menu(self, pos):
         item = self.docs_list.itemAt(pos)
@@ -182,38 +162,27 @@ class AttachedDocsPanel(CardWidget):
         if not isinstance(doc_dict, dict):
             return
 
-        ext_id = doc_dict.get("id")
+        t = tokens()
+        doc_id = doc_dict["id"]
+        saved_path = doc_dict.get("saved_file_path") or ""
+
         menu = QMenu(self)
+        act_preview = QAction(svg_icon("file", t["fg_muted"], 14), "Abrir na Prévia", self)
+        act_preview.triggered.connect(lambda: self.document_selected.emit(doc_dict))
+        menu.addAction(act_preview)
 
-        act_prev = QAction("👁️ Visualizar na Prévia", self)
-        act_prev.triggered.connect(lambda: self.document_selected.emit(doc_dict))
-        menu.addAction(act_prev)
+        if saved_path:
+            act_ext = QAction(svg_icon("external", t["fg_muted"], 14), "Abrir Arquivo no Windows", self)
+            act_ext.triggered.connect(lambda: self.document_open_external_requested.emit(saved_path))
+            menu.addAction(act_ext)
 
-        act_open = QAction("📂 Abrir no Windows", self)
-        act_open.triggered.connect(lambda: self.open_document_external_requested.emit(doc_dict))
-        menu.addAction(act_open)
-
-        if ext_id is not None and self._persons_cache:
-            person_menu = menu.addMenu("👤 Vincular a Pessoa")
-            for p in self._persons_cache:
-                act_p = QAction(f"👤 {p['display_name']}", self)
-                act_p.triggered.connect(
-                    lambda checked=False, eid=ext_id, pid=p["id"]: self.link_doc_to_person_requested.emit(int(eid), int(pid))
-                )
-                person_menu.addAction(act_p)
-
-        if ext_id is not None and self._properties_cache:
-            prop_menu = menu.addMenu("🏠 Vincular a Imóvel")
-            for pr in self._properties_cache:
-                act_pr = QAction(f"🏠 {pr['label']}", self)
-                act_pr.triggered.connect(
-                    lambda checked=False, eid=ext_id, prid=pr["id"]: self.link_doc_to_property_requested.emit(int(eid), int(prid))
-                )
-                prop_menu.addAction(act_pr)
+        act_reassign = QAction(svg_icon("user", t["fg_muted"], 14), "Reatribuir para Outra Pessoa", self)
+        act_reassign.triggered.connect(lambda: self.document_reassign_requested.emit(doc_id))
+        menu.addAction(act_reassign)
 
         menu.addSeparator()
-        act_del = QAction("🗑️ Excluir Documento", self)
-        act_del.triggered.connect(lambda: self.delete_document_requested.emit(doc_dict))
+        act_del = QAction(svg_icon("trash", t["error"], 14), "Excluir Documento", self)
+        act_del.triggered.connect(lambda: self.document_delete_requested.emit(doc_id))
         menu.addAction(act_del)
 
         menu.exec(self.docs_list.mapToGlobal(pos))

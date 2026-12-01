@@ -306,18 +306,32 @@ class EntityResolver:
                     json_path=json_path,
                 )
 
-        # 2. Extrai candidato a IMÓVEL (se presente no documento)
-        prop_dict = self._extract_property_candidate(tipo, dados)
-        if prop_dict:
-            prop_id = self._match_or_create_property(session_id, prop_dict)
-            if prop_id:
-                self.db.add_extraction_link(
-                    extraction_id=extraction_id,
-                    entity_type="PROPERTY",
-                    entity_id=prop_id,
-                    role=tipo,
-                    json_path="documento.imovel",
-                )
+        # 2. Extrai candidatos a IMÓVEL (suporte a múltiplos imóveis em fichas manuscritas/inventários)
+        imoveis_list = dados.get("imoveis")
+        if isinstance(imoveis_list, list) and imoveis_list:
+            for idx, im in enumerate(imoveis_list):
+                if isinstance(im, dict) and any(str(im.get(k) or "").strip() for k in ("endereco_completo", "inscricao_municipal", "matricula_imovel", "cep")):
+                    prop_id = self._match_or_create_property(session_id, im)
+                    if prop_id:
+                        self.db.add_extraction_link(
+                            extraction_id=extraction_id,
+                            entity_type="PROPERTY",
+                            entity_id=prop_id,
+                            role=tipo,
+                            json_path=f"documento.imoveis[{idx}]",
+                        )
+        else:
+            prop_dict = self._extract_property_candidate(tipo, dados)
+            if prop_dict:
+                prop_id = self._match_or_create_property(session_id, prop_dict)
+                if prop_id:
+                    self.db.add_extraction_link(
+                        extraction_id=extraction_id,
+                        entity_type="PROPERTY",
+                        entity_id=prop_id,
+                        role=tipo,
+                        json_path="documento.imovel",
+                    )
 
     def _extract_person_candidates(
         self,
@@ -360,6 +374,15 @@ class EntityResolver:
                 for idx, vend in enumerate(vendedores):
                     if isinstance(vend, dict) and self._has_person_identity(vend):
                         candidates.append(("VENDEDOR", f"documento.vendedores[{idx}]", vend))
+            return candidates
+
+        # Fichas manuscritas / inventários com múltiplas pessoas explícitas
+        pessoas_list = dados.get("pessoas")
+        if isinstance(pessoas_list, list) and pessoas_list:
+            for idx, p in enumerate(pessoas_list):
+                if isinstance(p, dict) and self._has_person_identity(p):
+                    role = str(p.get("papel") or "TITULAR").strip().upper() or "TITULAR"
+                    candidates.append((role, f"documento.pessoas[{idx}]", p))
             return candidates
 
         # Demais documentos pessoais (RG, CNH, CIN, CPF, NASCIMENTO, OBITO, etc.) -> TITULAR
@@ -563,7 +586,7 @@ class EntityResolver:
         """Recupera o sub-dicionário específico da pessoa dentro do documento (ex: conjuges[1])."""
         if not isinstance(dados, dict):
             return {}
-        m = re.match(r"^documento\.(conjuges|compradores|vendedores)\[(\d+)\]$", json_path or "")
+        m = re.match(r"^documento\.(conjuges|compradores|vendedores|pessoas)\[(\d+)\]$", json_path or "")
         if m:
             list_key = m.group(1)
             idx = int(m.group(2))
@@ -696,7 +719,13 @@ class EntityResolver:
             dados = self.unpack_extraction_payload(doc_row)
             doc_type = str(doc_row.get("document_type") or dados.get("tipo") or "OUTROS").upper()
             doc_name = str(doc_row.get("original_name") or f"DOC #{doc_row['id']}")
-            prop_cand = self._extract_property_candidate(doc_type, dados) or {}
+            link_path = doc_row.get("link_json_path") or "documento.imovel"
+            m_im = re.match(r"^documento\.imoveis\[(\d+)\]$", link_path)
+            if m_im and isinstance(dados.get("imoveis"), list):
+                im_idx = int(m_im.group(1))
+                prop_cand = dados["imoveis"][im_idx] if 0 <= im_idx < len(dados["imoveis"]) else {}
+            else:
+                prop_cand = self._extract_property_candidate(doc_type, dados) or {}
 
             for field_key, _ in PROPERTY_DISPLAY_FIELDS:
                 cleaned = _clean_extracted_value(prop_cand.get(field_key))

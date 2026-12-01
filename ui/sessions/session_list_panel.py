@@ -1,13 +1,9 @@
 """
-DocFiller — Coluna 1: Painel de Lista de Sessões (Ordem Fixa + Datas)
-=====================================================================
-
-[Opus - v1.1 Sessions Redesign]:
-- Exibe as sessões em ordem de criação fixa (seq_number ASC), que não muda mesmo
-  quando a sessão sofre alterações posteriores.
-- Mostra em cada item o número fixo, o nome (alterável apenas manualmente),
-  a data de criação e a data da última alteração.
-- Sem abreviações e sem reticências na interface.
+DocFiller v2.0 — Painel Lateral Retrátil de Sessões (Estilo Linear / Raycast)
+=============================================================================
+- Ordem de criação fixa (seq_number ASC), que nunca muda após alterações.
+- Zero emojis: apenas ícones vetoriais SVG e tipografia limpa.
+- Zero abreviações e zero reticências.
 """
 
 from __future__ import annotations
@@ -15,15 +11,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QSize
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
-    QHBoxLayout, QListWidgetItem, QMenu, QVBoxLayout, QWidget
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMenu, QPushButton, QVBoxLayout, QWidget
 )
 
-from qfluentwidgets import (
-    CardWidget, ListWidget, PrimaryPushButton, PushButton, SearchLineEdit, SubtitleLabel
-)
+from ui.theme_minimal import tokens, svg_icon, minimal_scrollbar_qss
 
 
 def format_datetime_br(val: Any) -> str:
@@ -46,76 +41,167 @@ def format_datetime_br(val: Any) -> str:
     return val_str
 
 
-class SessionListPanel(CardWidget):
+class _SessionItemCard(QFrame):
+    """Cartão limpo de uma sessão dentro da lista lateral."""
+
+    def __init__(self, seq: int, name: str, doc_count: int, created_str: str, updated_str: str, parent=None):
+        super().__init__(parent)
+        self.setObjectName("SessionItemCard")
+        t = tokens()
+        self.setStyleSheet("QFrame#SessionItemCard { background: transparent; border: none; }")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(3)
+
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        title_prefix = f"#{seq} — {name}" if not name.lower().startswith(f"sessão {seq}") else name
+        lbl_title = QLabel(title_prefix, self)
+        lbl_title.setStyleSheet(f"font-weight: 600; font-size: 12px; color: {t['fg']}; background: transparent;")
+        lbl_title.setWordWrap(False)
+        top.addWidget(lbl_title, 1)
+
+        badge = QLabel(str(doc_count), self)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setFixedHeight(18)
+        badge.setMinimumWidth(22)
+        badge.setStyleSheet(
+            f"font-size: 11px; font-weight: 600; color: {t['fg_muted']}; "
+            f"background: {t['surface_alt']}; border: 1px solid {t['border']}; border-radius: 9px; padding: 0 5px;"
+        )
+        top.addWidget(badge)
+        lay.addLayout(top)
+
+        lbl_created = QLabel(f"Criação: {created_str}", self)
+        lbl_created.setStyleSheet(f"font-size: 11px; color: {t['fg_muted']}; background: transparent;")
+        lay.addWidget(lbl_created)
+
+        lbl_updated = QLabel(f"Alteração: {updated_str}", self)
+        lbl_updated.setStyleSheet(f"font-size: 11px; color: {t['fg_subtle']}; background: transparent;")
+        lay.addWidget(lbl_updated)
+
+
+class SessionListPanel(QFrame):
     """
-    Coluna 1 ('SESSÕES'):
-    Lista de sessões com ordem de criação fixa, datas de criação/alteração e botões de gestão.
+    Painel retrátil de Sessões:
+    Ordem fixa por criação, busca instantânea e ações limpas com ícones SVG.
     """
 
-    session_selected = Signal(int)              # session_id
+    session_selected = Signal(int)
     create_requested = Signal()
-    rename_requested = Signal(int)              # session_id
-    delete_requested = Signal(int)              # session_id
-    resume_requested = Signal(int)              # session_id
+    rename_requested = Signal(int)
+    delete_requested = Signal(int)
+    resume_requested = Signal(int)
     search_changed = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setMinimumWidth(215)
+        self.setObjectName("SessionListPanel")
+        self.setMinimumWidth(235)
+        self.setMaximumWidth(320)
         self._sessions_cache: List[Dict[str, Any]] = []
         self._init_ui()
 
     def _init_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
+        t = tokens()
+        self.setStyleSheet(
+            f"QFrame#SessionListPanel {{ background-color: {t['sidebar']}; border-right: 1px solid {t['border']}; }}"
+            + minimal_scrollbar_qss()
+        )
 
-        # Cabeçalho "SESSÕES"
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        # Cabeçalho
         header_row = QHBoxLayout()
-        header_lbl = SubtitleLabel("SESSÕES", self)
-        header_lbl.setStyleSheet("font-weight: 700; font-size: 14px;")
+        header_lbl = QLabel("SESSÕES", self)
+        header_lbl.setStyleSheet(
+            f"font-weight: 700; font-size: 11px; letter-spacing: 1px; color: {t['fg_muted']}; background: transparent;"
+        )
         header_row.addWidget(header_lbl)
         header_row.addStretch(1)
 
-        self.btn_new = PrimaryPushButton("➕ Nova Sessão", self)
+        self.btn_new = QPushButton("Nova Sessão", self)
+        self.btn_new.setIcon(svg_icon("plus", t["primary_fg"], 14))
+        self.btn_new.setIconSize(QSize(14, 14))
         self.btn_new.setFixedHeight(28)
+        self.btn_new.setCursor(Qt.PointingHandCursor)
         self.btn_new.setToolTip("Criar Nova Sessão")
+        self.btn_new.setStyleSheet(
+            f"QPushButton {{ background-color: {t['primary']}; color: {t['primary_fg']}; "
+            f"border: none; border-radius: 6px; padding: 0 10px; font-size: 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background-color: {t['primary_hover']}; }}"
+        )
         self.btn_new.clicked.connect(self.create_requested.emit)
         header_row.addWidget(self.btn_new)
         layout.addLayout(header_row)
 
         # Busca (mantida como self.search_box para compatibilidade com Ctrl+F)
-        self.search_box = SearchLineEdit(self)
+        self.search_box = QLineEdit(self)
         self.search_box.setPlaceholderText("Filtrar sessões")
+        self.search_box.setClearButtonEnabled(True)
+        self.search_box.setFixedHeight(32)
+        self.search_box.setStyleSheet(
+            f"QLineEdit {{ background-color: {t['bg']}; color: {t['fg']}; "
+            f"border: 1px solid {t['border']}; border-radius: 6px; padding: 0 10px; font-size: 12px; }}"
+            f"QLineEdit:focus {{ border-color: {t['primary']}; }}"
+        )
         self.search_box.textChanged.connect(self.search_changed.emit)
         layout.addWidget(self.search_box)
 
-        # Lista de sessões
-        self.session_list = ListWidget(self)
-        self.session_list.setSpacing(3)
+        # Lista limpa de sessões
+        self.session_list = QListWidget(self)
+        self.session_list.setSpacing(4)
+        self.session_list.setFrameShape(QFrame.NoFrame)
         self.session_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.session_list.customContextMenuRequested.connect(self._show_context_menu)
         self.session_list.currentItemChanged.connect(self._on_item_changed)
+        self.session_list.setStyleSheet(
+            f"QListWidget {{ background: transparent; border: none; outline: none; }}"
+            f"QListWidget::item {{ background: transparent; border: 1px solid transparent; border-radius: 8px; }}"
+            f"QListWidget::item:hover {{ background: {t['card_hover']}; border-color: {t['border']}; }}"
+            f"QListWidget::item:selected {{ background: {t['card']}; border: 1px solid {t['primary']}; }}"
+        )
         layout.addWidget(self.session_list, 1)
 
-        # Barra inferior de ações da sessão selecionada
+        # Rodapé discreto de ações
         actions_row = QHBoxLayout()
-        actions_row.setSpacing(5)
+        actions_row.setSpacing(6)
 
-        self.btn_resume = PushButton("📥 Enviar Documentos", self)
-        self.btn_resume.setFixedHeight(28)
+        btn_base_qss = (
+            f"QPushButton {{ background: {t['card']}; color: {t['fg']}; border: 1px solid {t['border']}; "
+            f"border-radius: 6px; font-size: 12px; font-weight: 500; padding: 0 8px; }}"
+            f"QPushButton:hover {{ border-color: {t['border_strong']}; background: {t['card_hover']}; }}"
+        )
+
+        self.btn_resume = QPushButton("Enviar Documentos", self)
+        self.btn_resume.setIcon(svg_icon("upload", t["fg_muted"], 14))
+        self.btn_resume.setIconSize(QSize(14, 14))
+        self.btn_resume.setFixedHeight(30)
+        self.btn_resume.setCursor(Qt.PointingHandCursor)
+        self.btn_resume.setStyleSheet(btn_base_qss)
         self.btn_resume.setToolTip("Abrir esta sessão na aba de Upload de Documentos")
         self.btn_resume.clicked.connect(self._emit_resume_current)
-        actions_row.addWidget(self.btn_resume)
+        actions_row.addWidget(self.btn_resume, 1)
 
-        self.btn_rename = PushButton("✏️", self)
-        self.btn_rename.setFixedSize(32, 28)
+        self.btn_rename = QPushButton("", self)
+        self.btn_rename.setIcon(svg_icon("edit", t["fg_muted"], 14))
+        self.btn_rename.setIconSize(QSize(14, 14))
+        self.btn_rename.setFixedSize(30, 30)
+        self.btn_rename.setCursor(Qt.PointingHandCursor)
+        self.btn_rename.setStyleSheet(btn_base_qss)
         self.btn_rename.setToolTip("Renomear sessão selecionada")
         self.btn_rename.clicked.connect(self._emit_rename_current)
         actions_row.addWidget(self.btn_rename)
 
-        self.btn_delete = PushButton("🗑️", self)
-        self.btn_delete.setFixedSize(32, 28)
+        self.btn_delete = QPushButton("", self)
+        self.btn_delete.setIcon(svg_icon("trash", t["error"], 14))
+        self.btn_delete.setIconSize(QSize(14, 14))
+        self.btn_delete.setFixedSize(30, 30)
+        self.btn_delete.setCursor(Qt.PointingHandCursor)
+        self.btn_delete.setStyleSheet(btn_base_qss)
         self.btn_delete.setToolTip("Excluir sessão selecionada")
         self.btn_delete.clicked.connect(self._emit_delete_current)
         actions_row.addWidget(self.btn_delete)
@@ -127,10 +213,6 @@ class SessionListPanel(CardWidget):
         sessions: List[Dict[str, Any]],
         selected_session_id: Optional[int] = None,
     ) -> Optional[int]:
-        """
-        Preenche a lista mantendo a ordem de criação fixa vinda do banco
-        e retorna o session_id que ficou selecionado.
-        """
         self._sessions_cache = sessions
         self.session_list.blockSignals(True)
         self.session_list.clear()
@@ -145,13 +227,7 @@ class SessionListPanel(CardWidget):
             created_str = format_datetime_br(s.get("created_at"))
             updated_str = format_datetime_br(s.get("updated_at"))
 
-            title_prefix = f"#{seq} · {name}" if not name.lower().startswith(f"sessão {seq}") else name
-            item_text = (
-                f"📁 {title_prefix}  ({doc_count} {doc_word})\n"
-                f"   Data de criação: {created_str}\n"
-                f"   Última alteração: {updated_str}"
-            )
-            item = QListWidgetItem(item_text)
+            item = QListWidgetItem()
             item.setData(Qt.UserRole, sid)
             item.setToolTip(
                 f"<b>Ordem Fixa #{seq} — {name}</b><br>"
@@ -159,7 +235,10 @@ class SessionListPanel(CardWidget):
                 f"Data de criação: {created_str}<br>"
                 f"Última alteração: {updated_str}"
             )
+            card = _SessionItemCard(seq, name, doc_count, created_str, updated_str, self.session_list)
+            item.setSizeHint(QSize(210, 68))
             self.session_list.addItem(item)
+            self.session_list.setItemWidget(item, card)
 
             if selected_session_id is not None and sid == selected_session_id:
                 target_row = idx
@@ -168,8 +247,7 @@ class SessionListPanel(CardWidget):
 
         if sessions:
             self.session_list.setCurrentRow(target_row)
-            chosen_id = sessions[target_row]["id"]
-            return chosen_id
+            return sessions[target_row]["id"]
         return None
 
     def current_session_id(self) -> Optional[int]:
@@ -207,17 +285,18 @@ class SessionListPanel(CardWidget):
         if sid is None:
             return
 
+        t = tokens()
         menu = QMenu(self)
-        act_resume = QAction("📥 Retomar Sessão na Aba de Upload", self)
+        act_resume = QAction(svg_icon("upload", t["fg_muted"], 14), "Retomar Sessão na Aba de Upload", self)
         act_resume.triggered.connect(lambda: self.resume_requested.emit(sid))
         menu.addAction(act_resume)
 
-        act_rename = QAction("✏️ Renomear Sessão Manualmente", self)
+        act_rename = QAction(svg_icon("edit", t["fg_muted"], 14), "Renomear Sessão Manualmente", self)
         act_rename.triggered.connect(lambda: self.rename_requested.emit(sid))
         menu.addAction(act_rename)
 
         menu.addSeparator()
-        act_del = QAction("🗑️ Excluir Sessão", self)
+        act_del = QAction(svg_icon("trash", t["error"], 14), "Excluir Sessão", self)
         act_del.triggered.connect(lambda: self.delete_requested.emit(sid))
         menu.addAction(act_del)
 

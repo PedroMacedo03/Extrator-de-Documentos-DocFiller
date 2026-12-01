@@ -1,0 +1,10 @@
+id: funesbom_rj
+name: FUNESBOM RJ
+url: https://www.funesbom.rj.gov.br/emissao-de-2-via-da-taxa/
+engine: embedded
+billing: gratuito
+scope: imovel
+category: governo
+requires_auth: false
+notes: Emissão gratuita de 2ª via e consulta da taxa FUNESBOM.
+mappings: []
